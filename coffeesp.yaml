@@ -83,6 +83,7 @@ wifi:
 web_server:
   port: 80
   auth:
+    type: digest
     username: !secret coffeesp_web_user
     password: !secret coffeesp_web_pass
   version: 3
@@ -873,7 +874,7 @@ button:
             - script.execute: brew_continuous
 
   - platform: template
-    name: "Stop Brew / Process"
+    name: "Abort"
     icon: mdi:stop
     web_server:
       sorting_group_id: group_brew
@@ -1077,6 +1078,8 @@ interval:
           static float last_temp = NAN;
           static float d_filt = 0.0f;        // filtered D term
           static float Iacc = 0.0f;          // raw integral accumulator (pre-Ki)
+          static float last_err = NAN;       // previous error, for err_rate (debug only)
+          static float last_out_pct = NAN;   // previous output %, for output_rate (debug only)
           static uint32_t window_start_ms = millis();
 
           auto clamp01 = [](float x) { return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x); };
@@ -1084,7 +1087,7 @@ interval:
 
           if (!id(heater_allowed) || !id(brew_boiler_temp).has_state() || isnan(id(brew_boiler_temp).state)) {
             id(heater_ssr).turn_off();
-            Iacc = 0.0f; d_filt = 0.0f; last_temp = NAN;
+            Iacc = 0.0f; d_filt = 0.0f; last_temp = NAN; last_err = NAN; last_out_pct = NAN;
             window_start_ms = millis();
             return;
           }
@@ -1200,8 +1203,10 @@ interval:
           }
 
           // Additional useful PID debugging metrics
-          const float err_rate = (dt > 0.0f) ? (err / dt) : 0.0f;  // Rate of change of error
-          const float output_rate = (dt > 0.0f) ? ((out_pct - 100.0f * id(heater_output_level)) / dt) : 0.0f;  // Rate of change of output
+          const float err_rate = (dt > 0.0f && !isnan(last_err)) ? ((err - last_err) / dt) : 0.0f;  // Rate of change of error
+          const float output_rate = (dt > 0.0f && !isnan(last_out_pct)) ? ((out_pct - last_out_pct) / dt) : 0.0f;  // Rate of change of output
+          last_err = err;
+          last_out_pct = out_pct;
           const bool integral_saturated = (Iacc >= Imax || Iacc <= -Imax);
           const float pid_terms_sum = P + I + D;
           const float pid_gain_ratio = (err != 0.0f) ? (out_pct / err) : 0.0f;  // Overall gain ratio
