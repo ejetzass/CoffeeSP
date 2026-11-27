@@ -12,7 +12,7 @@
 # Brew button (pre-infusion)      -> GPIO34 (/ optocoupler)
 # Steam button                    -> GPIO35
 # Hot water button (straight)     -> GPIO36
-# Power button (soft)             -> GPIO39
+# Soft pre-infusion button        -> GPIO39
 # Water level sensor (optional)   -> GPIO23 (currently unused)
 # Scale interface DAT2/DAT/CLK    -> GPIO25 / GPIO32 / GPIO33 (currently unused)
 # Reserved headers (future use)   -> GPIO1, GPIO3, GPIO4, GPIO5, GPIO18, GPIO19
@@ -256,10 +256,6 @@ globals:
     type: bool
     restore_value: no
     initial_value: 'false'
-  - id: active_brew_mode
-    type: uint8_t
-    restore_value: no
-    initial_value: '0'
   - id: last_kp
     type: float
     restore_value: no
@@ -832,7 +828,6 @@ button:
           condition:
             lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
           then:
-            - lambda: 'id(active_brew_mode) = 1;'
             - script.execute: brew_preinfusion
 
   - platform: template
@@ -845,7 +840,6 @@ button:
           condition:
             lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
           then:
-            - lambda: 'id(active_brew_mode) = 2;'
             - script.execute: brew_soft_preinfusion
 
   - platform: template
@@ -858,7 +852,6 @@ button:
           condition:
             lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
           then:
-            - lambda: 'id(active_brew_mode) = 3;'
             - script.execute: brew_straight
 
   - platform: template
@@ -871,7 +864,6 @@ button:
           condition:
             lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
           then:
-            - lambda: 'id(active_brew_mode) = 4;'
             - script.execute: brew_continuous
 
   - platform: template
@@ -2090,7 +2082,7 @@ display:
         }
       } else if (brew_active) {
         const char *mode_name = "";
-        switch (id(active_brew_mode)) {
+        switch (id(last_brew_type)) {
           case 1: mode_name = "Press"; break;
           case 2: mode_name = "Soft"; break;
           case 3: mode_name = "Straight"; break;
