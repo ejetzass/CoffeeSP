@@ -938,6 +938,11 @@ sensor:
     update_interval: 0.5s
     filters:
       - lambda: 'return x + id(temp_sensor_offset)->state;'
+      # Drop single bad readings: one wild sample between two good ones never
+      # wins the median. Costs about one sample (0.5 s) of delay.
+      - median:
+          window_size: 3
+          send_every: 1
       # The TSIC driver publishes nothing when the wire is loose or parity fails,
       # so the last value would stay. Publish NaN after 2 s of silence.
       # Keep this filter last: other filters can drop NaN.
