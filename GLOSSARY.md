@@ -18,6 +18,10 @@ _Avoid_: time-proportioning window, PWM period
 A single temperature sample far from its neighbours, which the boiler cannot physically produce.
 _Avoid_: glitch, spike, noise
 
+**Read failure**:
+A temperature sample the sensor sends but the firmware rejects, so no value arrives for that sample.
+_Avoid_: dropout, bad reading
+
 **Loop stall**:
 A PID pass that starts clearly later than planned because something else held the main loop.
 _Avoid_: lag, hiccup
