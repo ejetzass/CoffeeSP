@@ -14,6 +14,14 @@ _Avoid_: tick, cycle, loop iteration
 The fixed time span over which the heater demand becomes SSR on-time.
 _Avoid_: time-proportioning window, PWM period
 
+**Recovery**:
+The state that brings the boiler back to setpoint after a big drop, by full heat first and then a coast, before the PID takes over.
+_Avoid_: warm-up, boost, preheat
+
+**Coast**:
+The part of a recovery where the heater stays off on purpose, while heat stored in the element and boiler wall still lifts the temperature.
+_Avoid_: cut-off, heater pause
+
 **Bad reading**:
 A single temperature sample far from its neighbours, which the boiler cannot physically produce.
 _Avoid_: glitch, spike, noise
