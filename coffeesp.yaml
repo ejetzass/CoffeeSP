@@ -22,6 +22,8 @@
 substitutions:
   device_name: coffeesp
   friendly_name: CoffeeSP
+  # Boiler over-temperature cutoff (°C). Keep above the steam_set_temp maximum.
+  boiler_max_temp: "148.0"
 
 esphome:
   name: ${device_name}
@@ -41,6 +43,11 @@ esphome:
           id(total_start_ms) = now;
           id(total_duration_ms) = 0;
           id(brew_finish_display_until) = 0;
+          // A restored steam setpoint is not clamped when max_value is lowered.
+          const float steam_max = id(steam_set_temp).traits.get_max_value();
+          if (id(steam_set_temp).state > steam_max) {
+            id(steam_set_temp).make_call().set_value(steam_max).perform();
+          }
       - delay: 5s
       - switch.turn_on: heater_enable
       - script.execute:
@@ -130,8 +137,7 @@ time:
     id: ha_time
 
 external_components:
-  - source: github://xs5871/esphome-tsic@main
-    refresh: 1d
+  - source: github://xs5871/esphome-tsic@9a2db98472c175ae021d118c26b140b44e277b2d
 
 globals:
   - id: brewing_active
@@ -321,7 +327,7 @@ number:
     name: "Steam Target Temperature"
     unit_of_measurement: "°C"
     min_value: 110
-    max_value: 150
+    max_value: 145
     step: 1.0
     optimistic: true
     restore_value: true
@@ -662,10 +668,8 @@ switch:
       - if:
           condition:
             lambda: |-
-              if (isnan(id(brew_boiler_temp).state) || !id(brew_boiler_temp).has_state()) {
-                return false;
-              }
-              return true;
+              const float t = id(brew_boiler_temp).state;
+              return id(brew_boiler_temp).has_state() && !isnan(t) && t <= ${boiler_max_temp};
           then:
             - lambda: 'id(heater_allowed) = true;'
             - script.execute: start_idle_timer
@@ -677,10 +681,7 @@ switch:
                       bool pid_only = (!id(pump_relay_enable)->state && !id(valve_relay_enable)->state);
                       id(publish_status)->execute("I0", pid_only ? "PID only" : "Idle");
           else:
-            - script.execute:
-                id: publish_status
-                code: "XE"
-                text: "Temp invalid"
+            - script.execute: publish_temp_fault
     turn_off_action:
       - lambda: 'id(heater_allowed) = false;'
       - if:
@@ -937,26 +938,21 @@ sensor:
     update_interval: 0.5s
     filters:
       - lambda: 'return x + id(temp_sensor_offset)->state;'
+      # The TSIC driver publishes nothing when the wire is loose or parity fails,
+      # so the last value would stay. Publish NaN after 2 s of silence.
+      # Keep this filter last: other filters can drop NaN.
+      - timeout: 2s
     on_value:
       then:
         - if:
             condition:
-              lambda: |-
-                // If the temperature is invalid (NaN) and the heater is currently allowed,
-                // disable the heater and update status.
-                if (isnan(x) && id(heater_allowed)) {
-                  return true;
-                }
-                return false;
+              lambda: 'return id(heater_allowed) && (isnan(x) || x > ${boiler_max_temp});'
             then:
-              - lambda: 'id(heater_allowed) = false;'
-              - switch.turn_off: heater_ssr
-              - lambda: |-
-                  // Ensure hardware output and state variable are cleared immediately.
-                  id(heater_output_level) = 0.0f;
-              - text_sensor.template.publish:
-                  id: machine_status_text
-                  state: "Temp invalid"
+              # Latched: the heater stays off until the user turns it on again
+              # (on_boot also turns it on, but only when the temperature is OK).
+              - switch.turn_off: heater_enable
+              # Must come after turn_off: its "Heater disabled" status is replaced here.
+              - script.execute: publish_temp_fault
     web_server:
       sorting_group_id: group_sensors
 
@@ -1297,6 +1293,17 @@ script:
       - lambda: |-
           id(machine_status_code).publish_state(code);
           id(machine_status_text).publish_state(text);
+
+  # Status for a boiler temperature that blocks the heater.
+  - id: publish_temp_fault
+    mode: single
+    then:
+      - lambda: |-
+          if (id(brew_boiler_temp).state > ${boiler_max_temp}) {
+            id(publish_status)->execute("XT", "Overtemp");
+          } else {
+            id(publish_status)->execute("XE", "Temp invalid");
+          }
 
   - id: pump_output_on
     mode: restart
