@@ -33,3 +33,21 @@ _Avoid_: dropout, bad reading
 **Loop stall**:
 A PID pass that starts clearly later than planned because something else held the main loop.
 _Avoid_: lag, hiccup
+
+### Machine
+
+**Brew mode**:
+One of the three ways to pull a shot: Soft Pre-infusion, Pressurized Pre-infusion or Straight.
+_Avoid_: program, recipe, drink
+
+**Ready**:
+The boiler is close enough to the active target to brew, or to steam in Steam Mode.
+_Avoid_: idle, at temperature
+
+**Heating**:
+The boiler is outside the ready band, too cold or too hot, so the machine is not ready.
+_Avoid_: warming up, recovering
+
+**Operation State**:
+The short, fixed word that says what the whole machine is doing, made for other systems to read.
+_Avoid_: status, status text, mode
