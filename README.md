@@ -17,5 +17,14 @@ This is my personal ESPHome code for my 17+ year old (rusty) Rancilio Silvia V2.
 - Auto-sleep timer when on for a predetermined time
 - Overrides for pump and/or 3-way valve
 
+# Capturing a PID run
+1. In the web page, turn on `PID Debug Logging`.
+2. On the laptop, start `esphome logs coffeesp.yaml > run.log` before you switch the machine on. Stop it with Ctrl+C when the run is done.
+3. Make a CSV from the `PID,` lines. This strips the log prefix and any colour codes:
+
+   `sed -e 's/\x1b\[[0-9;]*m//g' -n -e 's/.*\(PID,.*\)/\1/p' run.log > run.csv`
+
+Each line has these fields: `PID,millis,fresh,age_ms,SP,PV,err,d_meas,P,I,Iacc,D,u_unclamped,out,ssr,brew,pump,valve,steam`. `fresh` is 1 when a new sensor value came in since the last line. `u_unclamped` is the output before it is limited to the minimum and maximum.
+
 # Support
 This is a personal project that I use for my machine. Code is provided "as-is". Adapt the code for your own personal needs. No support is given, nor advice. It's your equipment so using this script is your responsibility. 

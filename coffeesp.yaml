@@ -145,6 +145,22 @@ globals:
     type: bool
     restore_value: no
     initial_value: 'false'
+  # millis() of the last valid (non-NaN) boiler sample. The PID log uses it for
+  # fresh/age_ms. Not the timeout filter's NaN publish.
+  - id: boiler_sample_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  # Real relay state. GPIO outputs have no readable state, so the four
+  # pump/valve scripts keep these in step with the pin. Read by the PID log.
+  - id: pump_on
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: valve_on
+    type: bool
+    restore_value: no
+    initial_value: 'false'
   - id: steam_mode_active
     type: bool
     restore_value: no
@@ -949,6 +965,8 @@ sensor:
       - timeout: 2s
     on_value:
       then:
+        - lambda: |-
+            if (!isnan(x)) id(boiler_sample_ms) = millis();
         - if:
             condition:
               lambda: 'return id(heater_allowed) && (isnan(x) || x > ${boiler_max_temp});'
@@ -1079,8 +1097,7 @@ interval:
           static float last_temp = NAN;
           static float d_filt = 0.0f;        // filtered D term
           static float Iacc = 0.0f;          // raw integral accumulator (pre-Ki)
-          static float last_err = NAN;       // previous error, for err_rate (debug only)
-          static float last_out_pct = NAN;   // previous output %, for output_rate (debug only)
+          static uint32_t last_seen_sample_ms = 0;  // boiler_sample_ms at the previous pass, for the log's fresh flag
           static uint32_t window_start_ms = millis();
 
           auto clamp01 = [](float x) { return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x); };
@@ -1088,7 +1105,7 @@ interval:
 
           if (!id(heater_allowed) || !id(brew_boiler_temp).has_state() || isnan(id(brew_boiler_temp).state)) {
             id(heater_ssr).turn_off();
-            Iacc = 0.0f; d_filt = 0.0f; last_temp = NAN; last_err = NAN; last_out_pct = NAN;
+            Iacc = 0.0f; d_filt = 0.0f; last_temp = NAN;
             window_start_ms = millis();
             return;
           }
@@ -1157,7 +1174,8 @@ interval:
 
           const float I = Ki * Iacc;
 
-          float out_pct = P + I + D;
+          const float u_unclamped = P + I + D;
+          float out_pct = u_unclamped;
           if (out_pct > out_max) out_pct = out_max;
           if (out_pct < out_min) out_pct = out_min;
 
@@ -1203,39 +1221,32 @@ interval:
             id(last_window_ms) = window_ms;
           }
 
-          // Additional useful PID debugging metrics
-          const float err_rate = (dt > 0.0f && !isnan(last_err)) ? ((err - last_err) / dt) : 0.0f;  // Rate of change of error
-          const float output_rate = (dt > 0.0f && !isnan(last_out_pct)) ? ((out_pct - last_out_pct) / dt) : 0.0f;  // Rate of change of output
-          last_err = err;
-          last_out_pct = out_pct;
-          const bool integral_saturated = (Iacc >= Imax || Iacc <= -Imax);
-          const float pid_terms_sum = P + I + D;
-          const float pid_gain_ratio = (err != 0.0f) ? (out_pct / err) : 0.0f;  // Overall gain ratio
-
           if (id(pid_debug_enable).state) {
             if (!id(pid_initialized)) {
               // Log all PID inputs once after boot for debugging
-              ESP_LOGI("PID_DEBUG", "PID Initialized: Kp=%.1f Tn=%.1f Tv=%.1f IntegratorMax=%.0f DAlpha=%.2f OutMin=%.1f OutMax=%.1f Window=%.0fms SP=%.2f",
+              ESP_LOGI("PID_DEBUG", "Initialized: Kp=%.1f Tn=%.1f Tv=%.1f IntegratorMax=%.0f DAlpha=%.2f OutMin=%.1f OutMax=%.1f Window=%.0fms SP=%.2f",
                        Kp, Tn, Tv, Imax, d_alpha, out_min, out_max, window_ms, setpoint);
               id(pid_initialized) = true;
             }
 
             if (params_changed || window_changed) {
-              if (window_changed) {
-                ESP_LOGI("PID_DEBUG",
-                         "PID Parameters & Window: Kp=%.1f Tn=%.1f Tv=%.1f IntegratorMax=%.0f DAlpha=%.2f Window=%.0fms dt=%.3fs SP=%.2f PV=%.2f err=%.3f P=%.2f I=%.2f (Iacc=%.2f) D=%.2f (Df=%.2f) out=%.1f%% gain=%.2f int_sat=%d",
-                         Kp, Tn, Tv, Imax, d_alpha, window_ms, dt, setpoint, pv, err, P, I, Iacc, D, d_filt, out_pct, pid_gain_ratio, integral_saturated ? 1 : 0);
-              } else {
-                ESP_LOGI("PID_DEBUG",
-                         "PID Parameters: Kp=%.1f Tn=%.1f Tv=%.1f IntegratorMax=%.0f DAlpha=%.2f dt=%.3fs SP=%.2f PV=%.2f err=%.3f P=%.2f I=%.2f (Iacc=%.2f) D=%.2f (Df=%.2f) out=%.1f%% gain=%.2f int_sat=%d",
-                         Kp, Tn, Tv, Imax, d_alpha, dt, setpoint, pv, err, P, I, Iacc, D, d_filt, out_pct, pid_gain_ratio, integral_saturated ? 1 : 0);
-              }
-            } else {
               ESP_LOGI("PID_DEBUG",
-                       "dt=%.3fs SP=%.2f PV=%.2f err=%.3f err_rate=%.2f P=%.2f I=%.2f (Iacc=%.2f) D=%.2f (Df=%.2f) out=%.1f%% out_rate=%.2f gain=%.2f int_sat=%d",
-                       dt, setpoint, pv, err, err_rate, P, I, Iacc, D, d_filt, out_pct, output_rate, pid_gain_ratio, integral_saturated ? 1 : 0);
+                       "Parameters changed: Kp=%.1f Tn=%.1f Tv=%.1f IntegratorMax=%.0f DAlpha=%.2f Window=%.0fms",
+                       Kp, Tn, Tv, Imax, d_alpha, window_ms);
             }
+
+            // One CSV line per pass: PID,<millis>,<fresh>,<age_ms>,<SP>,<PV>,<err>,<d_meas>,
+            // <P>,<I>,<Iacc>,<D>,<u_unclamped>,<out>,<ssr>,<brew>,<pump>,<valve>,<steam>
+            const uint32_t sample_ms = id(boiler_sample_ms);
+            ESP_LOGI("PID_DEBUG",
+                     "PID,%lu,%d,%lu,%.2f,%.2f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.1f,%.1f,%d,%d,%d,%d,%d",
+                     (unsigned long) now_ms, sample_ms != last_seen_sample_ms ? 1 : 0,
+                     (unsigned long) (now_ms - sample_ms), setpoint, pv, err, d_meas,
+                     P, I, Iacc, D, u_unclamped, out_pct, id(heater_ssr).state ? 1 : 0,
+                     (id(brewing_active) || id(continuous_brew_active)) ? 1 : 0,
+                     id(pump_on) ? 1 : 0, id(valve_on) ? 1 : 0, id(steam_mode_active) ? 1 : 0);
           }
+          last_seen_sample_ms = id(boiler_sample_ms);
 
   # Timer handling (preserved from original)
   - interval: 1s
@@ -1318,6 +1329,7 @@ script:
             lambda: 'return id(pump_relay_enable)->state;'
           then:
             - output.turn_on: pump_output
+            - lambda: 'id(pump_on) = true;'
 
   - id: pump_output_off_guard
     mode: restart
@@ -1327,6 +1339,7 @@ script:
             lambda: 'return !id(pump_override_state);'
           then:
             - output.turn_off: pump_output
+            - lambda: 'id(pump_on) = false;'
 
   - id: valve_output_on
     mode: restart
@@ -1336,6 +1349,7 @@ script:
             lambda: 'return id(valve_relay_enable)->state;'
           then:
             - output.turn_on: valve_output
+            - lambda: 'id(valve_on) = true;'
 
   - id: valve_output_off_guard
     mode: restart
@@ -1345,6 +1359,7 @@ script:
             lambda: 'return !id(valve_override_state);'
           then:
             - output.turn_off: valve_output
+            - lambda: 'id(valve_on) = false;'
 
   # Every start (heater on, brew, steam, cleaning) restarts the idle timer here.
   # With the heater off there is nothing to switch off, so no timer.
