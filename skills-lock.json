@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "skills": {
+    "embedded-memory": {
+      "source": "esphome/esphome",
+      "commit": "5210ad79d95c66155637f5b858088b41f3a2ade4",
+      "sourceType": "github",
+      "skillPath": ".agents/skills/embedded-memory/SKILL.md",
+      "computedHash": "22e36094f8f34fe54d6ab1e2220d02461eb3a5cfb019d6224e98452474ec8b68",
+      "installMode": "copy"
+    },
+    "silent-failure-review": {
+      "source": "esphome/esphome",
+      "commit": "5210ad79d95c66155637f5b858088b41f3a2ade4",
+      "sourceType": "github",
+      "skillPath": ".agents/skills/silent-failure-review/SKILL.md",
+      "computedHash": "cf9524e4662c883af38d623edd695d6d8e4bd0cf20e0afefa5ca2652162cebb3",
+      "installMode": "copy"
+    }
+  }
+}
