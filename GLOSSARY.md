@@ -14,6 +14,10 @@ _Avoid_: tick, cycle, loop iteration
 The fixed time span over which the heater demand becomes SSR on-time.
 _Avoid_: time-proportioning window, PWM period
 
+**Bad reading**:
+A single temperature sample far from its neighbours, which the boiler cannot physically produce.
+_Avoid_: glitch, spike, noise
+
 **Loop stall**:
 A PID pass that starts clearly later than planned because something else held the main loop.
 _Avoid_: lag, hiccup
