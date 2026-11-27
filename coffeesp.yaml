@@ -1878,6 +1878,8 @@ display:
       const int y_base_without_set = 12;
       const int bar_y = 56;
 
+      // Longest fmt_time text (uint32_t ms), sizeof includes the terminator.
+      constexpr size_t time_buf_len = sizeof("71582:59");
       auto fmt_time = [](uint32_t ms, char *out, size_t len) {
         const uint32_t total_seconds = (ms + 500) / 1000;
         const uint32_t minutes = total_seconds / 60;
@@ -2030,8 +2032,8 @@ display:
                     ? (id(cleaning_step_duration_ms) - step_elapsed)
                     : 0;
 
-            char step_remain[8];
-            char step_total[8];
+            char step_remain[time_buf_len];
+            char step_total[time_buf_len];
             fmt_time(step_remaining, step_remain, sizeof(step_remain));
             fmt_time(id(cleaning_step_duration_ms), step_total, sizeof(step_total));
             it.printf(0, content_y2, id(font_small), "Time %s/%s",
@@ -2106,7 +2108,7 @@ display:
           }
           it.printf(0, content_y1, id(font_small), "[B]%s %s", mode_name, phase_name);
 
-          char elapsed_buf[8];
+          char elapsed_buf[time_buf_len];
           fmt_time(total_elapsed, elapsed_buf, sizeof(elapsed_buf));
           it.printf(0, content_y2, id(font_small), "Time %s", elapsed_buf);
 
@@ -2120,7 +2122,7 @@ display:
       } else if (id(steam_mode_active)) {
         it.printf(0, content_y1, id(font_small), "[S]Steam");
         if (id(steam_timer_active) && steam_remaining_ms > 0) {
-          char steam_buf[8];
+          char steam_buf[time_buf_len];
           fmt_time(steam_remaining_ms, steam_buf, sizeof(steam_buf));
           it.printf(0, content_y2, id(font_small), "Timer %s", steam_buf);
         } else if (id(steam_timer_active)) {
@@ -2149,7 +2151,7 @@ display:
         }
 
         if (id(idle_timer_active)) {
-          char idle_buf[8];
+          char idle_buf[time_buf_len];
           fmt_time(idle_remaining_ms, idle_buf, sizeof(idle_buf));
           it.printf(0, content_y3, id(font_small), "Idle %s", idle_buf);
         } else if (id(idle_timer_expired)) {
