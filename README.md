@@ -24,7 +24,7 @@ This is my personal ESPHome code for my 17+ year old (rusty) Rancilio Silvia V2.
 
    `sed -e 's/\x1b\[[0-9;]*m//g' -n -e 's/.*\(PID,.*\)/\1/p' run.log > run.csv`
 
-Each line has these fields: `PID,millis,fresh,age_ms,SP,PV,err,d_meas,P,I,Iacc,D,u_unclamped,out,ssr,brew,pump,valve,steam`. `fresh` is 1 when a new sensor value came in since the last line. `u_unclamped` is the output before it is limited to the minimum and maximum.
+Each line has these fields: `PID,millis,fresh,age_ms,SP,PV,err,d_meas,P,I,Iacc,D,u_unclamped,out,ssr,brew,pump,valve,steam,rec`. `fresh` is 1 when a new sensor value came in since the last line. `u_unclamped` is the output before it is limited to the minimum and maximum. `rec` is the Recovery phase: `off`, `heat` or `coast`.
 
 # Support
 This is a personal project that I use for my machine. Code is provided "as-is". Adapt the code for your own personal needs. No support is given, nor advice. It's your equipment so using this script is your responsibility. 

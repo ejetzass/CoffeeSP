@@ -466,6 +466,45 @@ number:
       sorting_group_id: group_pid_settings
 
   - platform: template
+    id: recovery_band
+    name: "Recovery Band"
+    unit_of_measurement: "°C"
+    min_value: 1.0
+    max_value: 50.0
+    step: 0.5
+    optimistic: true
+    restore_value: true
+    initial_value: 10.0
+    web_server:
+      sorting_group_id: group_pid_settings
+
+  - platform: template
+    id: coast_delta
+    name: "Recovery Coast Delta"
+    unit_of_measurement: "°C"
+    min_value: 1.0
+    max_value: 50.0
+    step: 0.5
+    optimistic: true
+    restore_value: true
+    initial_value: 15.0
+    web_server:
+      sorting_group_id: group_pid_settings
+
+  - platform: template
+    id: shot_coast_delta
+    name: "Recovery Shot Coast Delta"
+    unit_of_measurement: "°C"
+    min_value: 1.0
+    max_value: 50.0
+    step: 0.5
+    optimistic: true
+    restore_value: true
+    initial_value: 10.5
+    web_server:
+      sorting_group_id: group_pid_settings
+
+  - platform: template
     id: cc_burst_window_ms
     name: "PID Burst Window Duration"
     unit_of_measurement: "ms"
@@ -1099,13 +1138,22 @@ interval:
           static float Iacc = 0.0f;          // raw integral accumulator (pre-Ki)
           static uint32_t last_seen_sample_ms = 0;  // boiler_sample_ms at the previous pass, for the log's fresh flag
           static uint32_t window_start_ms = millis();
+          // Recovery (see GLOSSARY.md): off, heat (full power) or coast (heater off)
+          enum RecPhase : uint8_t { REC_OFF, REC_HEAT, REC_COAST };
+          static RecPhase rec_phase = REC_OFF;
+          static uint32_t rec_coast_start_ms = 0;  // millis() when Coast began
+          static bool pump_ran = false;      // the pump ran since Recovery last ended (or the heater was off): use the shot Coast delta
+          const uint32_t rec_coast_max_ms = 90000;  // longest Coast; then hand over to the PID
+          const float rec_handover_margin = 0.5f;   // °C below SP where the Coast ends
 
           auto clamp01 = [](float x) { return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x); };
           auto clampPct = [](float x) { return x < 0.0f ? 0.0f : (x > 100.0f ? 100.0f : x); };
+          auto reset_pid_state = []() { Iacc = 0.0f; d_filt = 0.0f; };
 
           if (!id(heater_allowed) || !id(brew_boiler_temp).has_state() || isnan(id(brew_boiler_temp).state)) {
             id(heater_ssr).turn_off();
-            Iacc = 0.0f; d_filt = 0.0f; last_temp = NAN;
+            reset_pid_state(); last_temp = NAN;
+            rec_phase = REC_OFF; pump_ran = false;
             window_start_ms = millis();
             return;
           }
@@ -1179,6 +1227,40 @@ interval:
           if (out_pct > out_max) out_pct = out_max;
           if (out_pct < out_min) out_pct = out_min;
 
+          // Recovery: in front of the PID. While active it decides the output and
+          // keeps the PID state at zero, so nothing winds up; hand-over starts the PID clean.
+          //   Start: no pump, no steam, PV < SP - recovery_band. Heat = 100 % until PV >= SP - cutoff.
+          //   Coast = 0 % until PV >= SP - rec_handover_margin or rec_coast_max_ms passed, then hand over.
+          //   cutoff is shot_coast_delta if the pump ran since the last hand-over, else coast_delta.
+          const bool fresh = id(boiler_sample_ms) != last_seen_sample_ms;  // used by the log
+          if (id(pump_on)) pump_ran = true;
+          if (id(pump_on) || id(steam_mode_active)) {
+            // pump or steam: Recovery never starts, and leaves at once
+            if (rec_phase != REC_OFF) { rec_phase = REC_OFF; reset_pid_state(); }
+          } else {
+            const float rec_cutoff = pump_ran ? id(shot_coast_delta)->state : id(coast_delta)->state;
+            if (rec_phase == REC_OFF && pv < setpoint - id(recovery_band)->state) {
+              rec_phase = REC_HEAT;
+            }
+            if (rec_phase == REC_HEAT && pv >= setpoint - rec_cutoff) {
+              rec_phase = REC_COAST;
+              rec_coast_start_ms = now_ms;
+            }
+            if (rec_phase == REC_COAST &&
+                (pv >= setpoint - rec_handover_margin || now_ms - rec_coast_start_ms >= rec_coast_max_ms)) {
+              rec_phase = REC_OFF; pump_ran = false;  // hand over to the PID
+              reset_pid_state();
+            }
+          }
+          if (rec_phase != REC_OFF) {
+            reset_pid_state();  // no wind-up during Recovery
+            out_pct = (rec_phase == REC_HEAT) ? 100.0f : 0.0f;
+          }
+          // Logged I and D are what is in effect after the reset (zero during Recovery).
+          // P and u_unclamped stay the PID's own computed values: informative, not applied.
+          const float I_log = Ki * Iacc;
+          const float D_log = d_filt;
+
           // Time-proportioning (burst) output
           if (now_ms - window_start_ms >= window_ms) {
             // start a new window
@@ -1236,15 +1318,17 @@ interval:
             }
 
             // One CSV line per pass: PID,<millis>,<fresh>,<age_ms>,<SP>,<PV>,<err>,<d_meas>,
-            // <P>,<I>,<Iacc>,<D>,<u_unclamped>,<out>,<ssr>,<brew>,<pump>,<valve>,<steam>
+            // <P>,<I>,<Iacc>,<D>,<u_unclamped>,<out>,<ssr>,<brew>,<pump>,<valve>,<steam>,<rec>
             const uint32_t sample_ms = id(boiler_sample_ms);
+            const char *rec_name = rec_phase == REC_HEAT ? "heat" : (rec_phase == REC_COAST ? "coast" : "off");
             ESP_LOGI("PID_DEBUG",
-                     "PID,%lu,%d,%lu,%.2f,%.2f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.1f,%.1f,%d,%d,%d,%d,%d",
-                     (unsigned long) now_ms, sample_ms != last_seen_sample_ms ? 1 : 0,
+                     "PID,%lu,%d,%lu,%.2f,%.2f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.1f,%.1f,%d,%d,%d,%d,%d,%s",
+                     (unsigned long) now_ms, fresh ? 1 : 0,
                      (unsigned long) (now_ms - sample_ms), setpoint, pv, err, d_meas,
-                     P, I, Iacc, D, u_unclamped, out_pct, id(heater_ssr).state ? 1 : 0,
+                     P, I_log, Iacc, D_log, u_unclamped, out_pct, id(heater_ssr).state ? 1 : 0,
                      (id(brewing_active) || id(continuous_brew_active)) ? 1 : 0,
-                     id(pump_on) ? 1 : 0, id(valve_on) ? 1 : 0, id(steam_mode_active) ? 1 : 0);
+                     id(pump_on) ? 1 : 0, id(valve_on) ? 1 : 0, id(steam_mode_active) ? 1 : 0,
+                     rec_name);
           }
           last_seen_sample_ms = id(boiler_sample_ms);
 
