@@ -1338,12 +1338,14 @@ script:
           then:
             - output.turn_off: valve_output
 
+  # Every start (heater on, brew, steam, cleaning) restarts the idle timer here.
+  # With the heater off there is nothing to switch off, so no timer.
   - id: start_idle_timer
     mode: restart
     then:
       - if:
           condition:
-            lambda: 'return id(idle_timer_enable)->state;'
+            lambda: 'return id(idle_timer_enable)->state && id(heater_allowed);'
           then:
             - lambda: |-
                 id(idle_timer_active) = true;
@@ -1502,6 +1504,7 @@ script:
   - id: brew_preinfusion
     mode: restart
     then:
+      - script.execute: start_idle_timer
       - lambda: |-
           id(brewing_active) = true;
           id(last_brew_type) = 1;
@@ -1566,6 +1569,7 @@ script:
   - id: brew_soft_preinfusion
     mode: restart
     then:
+      - script.execute: start_idle_timer
       - lambda: |-
           id(brewing_active) = true;
           id(continuous_brew_active) = false;
@@ -1602,6 +1606,7 @@ script:
   - id: brew_straight
     mode: restart
     then:
+      - script.execute: start_idle_timer
       - lambda: |-
           id(brewing_active) = true;
           id(continuous_brew_active) = false;
@@ -1628,6 +1633,7 @@ script:
   - id: brew_continuous
     mode: restart
     then:
+      - script.execute: start_idle_timer
       - lambda: |-
           id(brewing_active) = true;
           id(continuous_brew_active) = true;
@@ -1647,6 +1653,7 @@ script:
   - id: enter_steam_mode
     mode: restart
     then:
+      - script.execute: start_idle_timer
       - if:
           condition:
             lambda: 'return !id(heater_allowed);'
@@ -1715,6 +1722,7 @@ script:
   - id: clean_backflush
     mode: restart
     then:
+      - script.execute: start_idle_timer
       - switch.turn_off: pump_override
       - switch.turn_off: valve_override
       - lambda: |-
@@ -1784,6 +1792,7 @@ script:
   - id: clean_purge
     mode: restart
     then:
+      - script.execute: start_idle_timer
       - switch.turn_off: pump_override
       - switch.turn_off: valve_override
       - lambda: |-
