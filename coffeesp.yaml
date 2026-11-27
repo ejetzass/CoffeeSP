@@ -70,6 +70,7 @@ logger:
     tsic: WARN
     sensor: WARN
     PID_DEBUG: DEBUG
+    tsic_raw: INFO
 
 api:
   encryption:
@@ -929,7 +930,14 @@ sensor:
     model: TSIC306
     update_interval: 0.5s
     filters:
-      - lambda: 'return x + id(temp_sensor_offset)->state;'
+      # Apply the offset. With Sensor Logging on, also log each raw sample here,
+      # before the median filter can drop it: TSIC,<millis>,<raw>.
+      - lambda: |-
+          const float raw = x + id(temp_sensor_offset)->state;
+          if (id(sensor_logging_enable).state) {
+            ESP_LOGI("tsic_raw", "TSIC,%lu,%.2f", (unsigned long) millis(), raw);
+          }
+          return raw;
       # Drop single bad readings: one wild sample between two good ones never
       # wins the median. Costs about one sample (0.5 s) of delay.
       - median:
