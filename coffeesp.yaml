@@ -1840,6 +1840,7 @@ i2c:
   sda: GPIO21
   scl: GPIO22
   scan: true
+  frequency: 400kHz  # default 50 kHz: a full OLED frame blocked the main loop ~200 ms
 
 font:
   - file: "gfonts://Roboto Mono"

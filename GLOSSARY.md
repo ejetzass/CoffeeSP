@@ -1,0 +1,19 @@
+# CoffeeSP
+
+ESPHome firmware for an espresso machine on a CleverCoffee board: boiler temperature control, brew and steam modes, and the front display.
+
+## Language
+
+### Temperature control
+
+**PID pass**:
+One run of the temperature control loop.
+_Avoid_: tick, cycle, loop iteration
+
+**Burst window**:
+The fixed time span over which the heater demand becomes SSR on-time.
+_Avoid_: time-proportioning window, PWM period
+
+**Loop stall**:
+A PID pass that starts clearly later than planned because something else held the main loop.
+_Avoid_: lag, hiccup
