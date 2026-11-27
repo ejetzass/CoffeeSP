@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PROTOTYPE - Recovery state model</title>
+<style>
+:root{--bg:#fafaf8;--fg:#1d1f21;--mut:#6b7078;--line:#d9dbd6;--card:#fff;--acc:#0b7285;--acc2:#e3f1f4;--warn:#b4531a;--coast:#e9e9e4}
+@media (prefers-color-scheme:dark){:root{--bg:#16181a;--fg:#e6e7e8;--mut:#9aa0a6;--line:#33373b;--card:#1e2123;--acc:#3bc9db;--acc2:#1a3338;--warn:#f0985c;--coast:#2a2d2f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
+main{max-width:1000px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:16px;margin:28px 0 8px}
+.tag{display:inline-block;font-size:12px;color:var(--warn);border:1px solid var(--warn);border-radius:4px;padding:0 6px;margin-left:8px;vertical-align:middle}
+.q{border-left:4px solid var(--acc);background:var(--acc2);padding:10px 14px;margin:12px 0;font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+.mut{color:var(--mut)}.small{font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.f{border:1px solid var(--line);border-radius:6px;padding:6px 10px;background:var(--card)}
+.f b{display:block;font-size:12px;font-weight:500;color:var(--mut)}.f span{font-size:18px;font-variant-numeric:tabular-nums}
+.f.chg{border-color:var(--acc);box-shadow:inset 3px 0 0 var(--acc)}
+button,select,input{font:inherit;color:var(--fg)}
+button{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:5px 11px;cursor:pointer}
+button:hover{border-color:var(--acc)}button.p{background:var(--acc);border-color:var(--acc);color:#fff}
+@media (prefers-color-scheme:dark){button.p{color:#06242a}}
+button.done{opacity:.55}
+.row{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0;align-items:center}
+.set label{display:flex;flex-direction:column;font-size:12px;color:var(--mut)}
+.set input,.set select{width:110px;padding:3px 6px;background:var(--card);border:1px solid var(--line);border-radius:6px}
+.tabs{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--line);margin-bottom:10px}
+.tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none}
+.tabs button.on{border-bottom-color:var(--acc);font-weight:600}
+svg{width:100%;height:auto;display:block}
+table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+td,th{border-bottom:1px solid var(--line);padding:3px 8px;text-align:right}th:first-child,td:first-child{text-align:left}
+tr.sc td{background:var(--acc2);font-weight:600;text-align:left}
+pre{margin:0;font:12px/1.5 ui-monospace,monospace;max-height:150px;overflow:auto}
+</style>
+</head>
+<body>
+<main>
+<h1>Recovery state model <span class="tag">PROTOTYPE - throw away</span></h1>
+<div class="q">Does the Recovery state model bring the boiler to setpoint with at most 2 &deg;C overshoot after a cold start and after a shot &mdash; and does the simple Coast exit work as well as the slope-based one?</div>
+<p class="mut small">Click the buttons and watch the chart. The boiler is a simple two-part heat model (heater element + water/sensor), tuned to your measured runs. Compare the three controllers with the switch below. Everything runs in your browser; nothing is saved.</p>
+
+<h2>Controller</h2>
+<div class="row set">
+ <label>Controller<select id="mode"><option value="old">old PID only</option><option value="simple" selected>Recovery simple</option><option value="slope">Recovery slope</option></select></label>
+ <span class="mut small">Change it, then press a Reset button or a walkthrough tab to start clean.</span>
+</div>
+
+<h2>Now</h2>
+<div class="grid" id="state"></div>
+<div class="card small" style="margin-top:8px"><b>What just changed</b><pre id="log"></pre></div>
+
+<h2>Chart</h2>
+<div class="card"><svg id="chart" viewBox="0 0 900 360"></svg>
+<div class="small mut">Blue line: boiler (sensor). Grey dashed: heater element. Dotted: setpoint. Shaded: <b>Heating</b> in Recovery = blue tint, <b>Coast</b> = grey. Lower strip: heater %. Orange bar: pump on.</div></div>
+
+<h2>Free play</h2>
+<div class="row" id="free"></div>
+<div class="row set" id="settings"></div>
+
+<h2>Guided walkthroughs</h2>
+<div class="tabs" id="tabs"></div>
+<div class="card" id="scn"></div>
+
+<h2>Results table</h2>
+<div class="card"><div class="row"><button id="recalc">Recompute with current settings</button><span class="mut small" id="tnote"></span></div>
+<div style="overflow-x:auto"><table id="tbl"></table></div>
+<p class="small mut">Peak overshoot = highest boiler reading above setpoint. Time to &plusmn;1 &deg;C = last moment the boiler was more than 1 &deg;C from setpoint (blank = never settled in 600 s). Runs are headless with the current settings.</p></div>
+
+<h2>Model and fit</h2>
+<div class="card small" id="model"></div>
+</main>
+
+<script>
+/* ===================== PURE MODULE (liftable to C++) ===================== */
+/* No DOM here. Call Recovery.step() once per PID pass (0.1 s). */
+const Recovery = (function () {
+  function init() {
+    return { phase: 'off', pumpRan: false, coastStartMs: 0,
+             prevPv: null, calmCount: 0, risen: false, armed: true };
+  }
+  function leave(s, out) { s.phase = 'off'; out.resetPid = true; }
+  function enterCoast(s, nowMs) {
+    s.phase = 'coast'; s.coastStartMs = nowMs;
+    s.prevPv = null; s.calmCount = 0; s.risen = false;
+  }
+  // inp: {pv, sp, fresh, pumpOn, steamOn, heaterAllowed, sensorValid, nowMs}
+  // set: {recoveryBand, coastDelta, shotCoastDelta, coastMaxMs, exitMode}
+  function step(s, inp, set) {
+    const out = { phase: s.phase, outputOverride: null, resetPid: false };
+    const slope = set.exitMode === 'slope';
+    // 5. safety: heater not allowed or sensor invalid -> reset everything
+    if (!inp.heaterAllowed || !inp.sensorValid) {
+      if (s.phase !== 'off') out.resetPid = true;
+      s.phase = 'off'; s.pumpRan = false;
+      out.phase = 'off';
+      return out;
+    }
+    // 5. pump / steam
+    if (inp.pumpOn) { s.pumpRan = true; if (s.phase !== 'off') leave(s, out); }
+    if (inp.steamOn && s.phase !== 'off') leave(s, out);
+
+    const startCond = !inp.steamOn && !inp.pumpOn && inp.pv < inp.sp - set.recoveryBand;
+    const cutoff = s.pumpRan ? set.shotCoastDelta : set.coastDelta;
+
+    if (s.phase === 'off') {
+      if (!startCond) { s.armed = true; }                    // armed only matters in slope mode
+      else if (!slope || s.armed) {
+        if (inp.pv >= inp.sp - cutoff) enterCoast(s, inp.nowMs); else s.phase = 'heat';
+      }
+    }
+    if (s.phase === 'heat' && inp.pv >= inp.sp - cutoff) enterCoast(s, inp.nowMs);
+
+    if (s.phase === 'coast') {
+      let done = inp.pv >= inp.sp - 0.5 || inp.nowMs - s.coastStartMs >= set.coastMaxMs;
+      if (slope && inp.fresh) {
+        if (s.prevPv !== null) {
+          if (inp.pv > s.prevPv) { s.risen = true; s.calmCount = 0; }
+          else if (s.risen) s.calmCount++;
+          if (s.calmCount >= 2) done = true;
+        }
+        s.prevPv = inp.pv;
+      }
+      if (done) { leave(s, out); s.pumpRan = false; s.armed = false; }
+    }
+    out.phase = s.phase;
+    out.outputOverride = s.phase === 'heat' ? 100 : s.phase === 'coast' ? 0 : null;
+    return out;
+  }
+  return { init, step };
+})();
+/* ===================== END PURE MODULE ===================== */
+
+/* ===================== SIMULATION (page code, not liftable) ===================== */
+const PHYS = { Ta: 24, Tin: 20, a: 4.4, kEW: 0.0208, kWE: 0.00427, kL: 0.00209, kP: 0.0103, tauP: 3.5 };
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function defaultSettings() {
+  return { mode: 'simple', sp: 100, noise: false, recoveryBand: 10, coastDelta: 15, shotCoastDelta: 10.5, coastMaxS: 90,
+           Kp: 48, Tn: 140, Kd: 306, Iclamp: 25, dFilt: 2, iAfterReset: 0, endT: 600, seed: 1 };
+}
+function idleU() { return PHYS.kEW * PHYS.kL * 76 / (PHYS.kWE * PHYS.a); }
+function newSim(set) {
+  const s = { set: set || defaultSettings(), log: [], hist: [] };
+  resetSim(s, 'cold'); return s;
+}
+function logEv(s, msg) { s.log.push(s.t.toFixed(1).padStart(6) + ' s  ' + msg); if (s.log.length > 40) s.log.shift(); }
+function resetSim(s, kind) {
+  const st = s.set, P = PHYS;
+  s.t = 0; s.n = 0; s.rnd = rng(st.seed);
+  if (kind === 'cold') { s.Tw = P.Ta; s.Te = P.Ta; s.I = 0; }
+  else { s.Tw = st.sp; s.Te = st.sp + P.kL * (st.sp - P.Ta) / P.kWE; s.I = clamp(idleU() * 100, 0, st.Iclamp); }
+  s.pv = Math.round(s.Tw * 10) / 10; s.sensorValid = true; s.failUntil = null;
+  s.heaterAllowed = true; s.pump = false; s.pumpUntil = null; s.flow = 0; s.steam = false;
+  s.rec = Recovery.init(); s.pid = { dF: 0, prev: null };
+  s.out = 0; s.burstOn = 0; s.heaterOn = false; s.phase = 'off'; s.fresh = false;
+  s.peak = -1e9; s.lastOut = 0; s.recStarts = 0; s.peakT = 0; s.cutT = null; s.cutPv = null; s.troughPv = 1e9; s.troughT = 0;
+  s.hist = []; s.log = []; s.prevPhase = 'off';
+  logEv(s, kind === 'cold' ? 'Reset: cold start at ' + P.Ta + ' °C' : 'Reset: idle at setpoint');
+}
+function pidReset(s) { s.I = s.set.iAfterReset; s.pid.dF = 0; s.pid.prev = null; }
+function simStep(s) {
+  const st = s.set, P = PHYS, dt = 0.1;
+  if (s.pumpUntil !== null && s.t >= s.pumpUntil - 1e-9) { s.pump = false; s.pumpUntil = null; logEv(s, 'Pump off'); }
+  if (s.failUntil !== null && s.t >= s.failUntil - 1e-9) { s.sensorValid = true; s.failUntil = null; logEv(s, 'Sensor back'); }
+  s.fresh = s.n % 5 === 0 && s.sensorValid;
+  if (s.fresh) { const raw = s.Tw + (st.noise ? (s.rnd() < 0.5 ? -0.1 : 0.1) * (s.rnd() < 0.5 ? 1 : 0) : 0); s.pv = Math.round(raw * 10) / 10; }
+  // controller
+  let ov = null, rst = false;
+  if (st.mode !== 'old') {
+    const r = Recovery.step(s.rec, { pv: s.pv, sp: st.sp, fresh: s.fresh, pumpOn: s.pump, steamOn: s.steam,
+      heaterAllowed: s.heaterAllowed, sensorValid: s.sensorValid, nowMs: Math.round(s.n * 100) },
+      { recoveryBand: st.recoveryBand, coastDelta: st.coastDelta, shotCoastDelta: st.shotCoastDelta,
+        coastMaxMs: st.coastMaxS * 1000, exitMode: st.mode });
+    ov = r.outputOverride; rst = r.resetPid; s.phase = r.phase;
+  } else s.phase = 'off';
+  if (s.phase !== s.prevPhase) {
+    if (s.prevPhase === 'off') s.recStarts++;
+    logEv(s, 'Recovery: ' + (s.prevPhase === 'off' ? 'off' : s.prevPhase === 'heat' ? 'Heating' : 'Coast') + ' -> ' + (s.phase === 'off' ? 'off (PID takes over)' : s.phase === 'heat' ? 'full heat' : 'Coast, heater off'));
+    s.prevPhase = s.phase;
+  }
+  if (rst) pidReset(s);
+  // PID (runs on each fresh sample, not while Recovery drives the heater)
+  if (s.fresh && ov === null) {
+    const err = st.sp - s.pv;
+    s.I = clamp(s.I + st.Kp / st.Tn * err * 0.5, 0, st.Iclamp);
+    if (s.pid.prev !== null) { const rate = (s.pv - s.pid.prev) / 0.5; s.pid.dF += (rate - s.pid.dF) * 0.5 / (st.dFilt + 0.5); }
+    s.pid.prev = s.pv;
+  }
+  const pidOut = clamp(st.Kp * (st.sp - s.pv) + s.I - st.Kd * s.pid.dF, 0, 100);
+  let out = ov !== null ? ov : (s.sensorValid ? pidOut : 0);
+  if (!s.heaterAllowed) out = 0;
+  if (s.out > 0 && out === 0 && s.cutT === null && s.pv > st.sp - 8 && s.t > 20) { s.cutT = s.t; s.cutPv = s.pv; logEv(s, 'Heater reaches 0 % at ' + s.pv.toFixed(1) + ' °C'); }
+  s.out = out;
+  // burst: 1 s window = 10 passes
+  if (s.n % 10 === 0) s.burstOn = Math.round(out / 10);
+  s.heaterOn = (s.n % 10) < s.burstOn;
+  // physics
+  s.flow += ((s.pump ? 1 : 0) - s.flow) * dt / P.tauP;
+  const u = s.heaterOn ? 1 : 0, x = s.Te - s.Tw;
+  const dTe = P.a * u - P.kEW * x;
+  const dTw = P.kWE * x - P.kL * (s.Tw - P.Ta) - P.kP * s.flow * (s.Tw - P.Tin);
+  s.Te += dTe * dt; s.Tw += dTw * dt;
+  s.t += dt; s.n++;
+  if (s.pv - st.sp > s.peak) { s.peak = s.pv - st.sp; s.peakT = s.t; }
+  if (s.pv < s.troughPv && s.t > 1) { s.troughPv = s.pv; s.troughT = s.t; }
+  if (Math.abs(s.pv - st.sp) > 1) s.lastOut = s.t;
+  if (s.n % 5 === 0) s.hist.push([s.t, s.Tw, s.Te, s.out, s.phase, s.pump ? 1 : 0]);
+}
+function simRun(s, sec) { const k = Math.round(sec * 10); for (let i = 0; i < k; i++) simStep(s); }
+function simRunUntilPhase(s, ph, maxS) { const k = Math.round(maxS * 10); for (let i = 0; i < k && s.phase !== ph; i++) simStep(s); }
+function simToEnd(s) { const k = Math.round((s.set.endT - s.t) * 10); for (let i = 0; i < k; i++) simStep(s); }
+function startShot(s) { s.pump = true; s.pumpUntil = s.t + 30; logEv(s, 'Pump on (shot, 30 s)'); }
+function simSummary(s) {
+  const inBand = Math.abs(s.pv - s.set.sp) <= 1;
+  return { peak: Math.max(0, s.peak), settle: inBand ? s.lastOut : null, recStarts: s.recStarts };
+}
+
+/* ---- scenarios: data shared by the page and the headless table ---- */
+const SCENARIOS = [
+  { id: 1, name: 'Cold start', kind: 'cold',
+    text: 'The machine is switched on cold (24 °C). Recovery should heat at full power, switch the heater off early (Coast) and let stored heat bring the boiler up to setpoint.',
+    watch: 'Heater 100 % then 0 % at the Coast. Peak overshoot should be 2 °C or less. Compare with "old PID only" (about 11 °C).',
+    steps: [['Run 60 s', s => simRun(s, 60)], ['Run 60 s', s => simRun(s, 60)], ['Run to end', simToEnd]] },
+  { id: 2, name: 'Soft shot after idle', kind: 'hot', text: 'The boiler sits at setpoint. A 30 s soft shot starts: the pump pushes cold water in and the boiler falls. Recovery should start by itself when it is more than the band below setpoint.',
+    watch: 'Boiler drops to about 87 °C. Recovery heats, then Coasts at the shot cutoff. Peak overshoot after the shot.',
+    steps: [['Start shot 30 s', startShot], ['Run 60 s', s => simRun(s, 60)], ['Run to end', simToEnd]] },
+  { id: 3, name: 'Idle 10 min', kind: 'hot', text: 'Nothing happens for 10 minutes. The PID holds the temperature. Recovery must stay off the whole time.',
+    watch: 'Phase stays "off". "Recovery starts" stays at 0.',
+    steps: [['Run 60 s', s => simRun(s, 60)], ['Run to end', simToEnd]] },
+  { id: 4, name: 'Sensor fails during Coast', kind: 'cold', text: 'Cold start. When the Coast begins, the sensor fails for 3 s. Recovery must give up safely; the heater is off while there is no reading.',
+    watch: 'Recovery leaves, the PID restarts clean when the sensor is back. Look for a late overshoot or an undershoot.',
+    steps: [['Run until Coast', s => simRunUntilPhase(s, 'coast', 300)], ['Sensor fail 3 s', s => { s.sensorValid = false; s.failUntil = s.t + 3; logEv(s, 'Sensor fails 3 s'); }], ['Run 10 s', s => simRun(s, 10)], ['Run to end', simToEnd]] },
+  { id: 5, name: 'Steam on during Recovery', kind: 'cold', text: 'Cold start. After 30 s you switch steam on for 30 s. Recovery must leave at once and the PID takes over.',
+    watch: 'Phase goes to "off" when steam turns on. After steam off, Recovery starts again if the boiler is still more than the band below setpoint.',
+    steps: [['Run 30 s', s => simRun(s, 30)], ['Steam on', s => { s.steam = true; logEv(s, 'Steam on'); }], ['Run 30 s', s => simRun(s, 30)], ['Steam off', s => { s.steam = false; logEv(s, 'Steam off'); }], ['Run to end', simToEnd]] },
+  { id: 6, name: 'Shot right after a cold start', kind: 'cold', text: 'Cold start, and after 60 s (still Heating) a 30 s shot starts. The pump turns Recovery off; after the shot Recovery should start again with the shot cutoff.',
+    watch: 'Recovery leaves when the pump starts. After the pump stops it starts again and uses the shot Coast value.',
+    steps: [['Run 60 s', s => simRun(s, 60)], ['Start shot 30 s', startShot], ['Run 60 s', s => simRun(s, 60)], ['Run to end', simToEnd]] }
+];
+function runScenario(sc, mode, base) {
+  const set = Object.assign(defaultSettings(), base || {}, { mode });
+  const s = newSim(set); resetSim(s, sc.kind);
+  sc.steps.forEach(st => st[1](s)); simToEnd(s);
+  return simSummary(s);
+}
+if (typeof module !== 'undefined') module.exports = { Recovery, PHYS, newSim, resetSim, simStep, simRun, simToEnd, startShot, defaultSettings, SCENARIOS, runScenario, idleU };
+</script>
+
+<script>
+/* ===================== PAGE (throwaway shell) ===================== */
+const sim = newSim();
+const $ = id => document.getElementById(id);
+let prevShown = {}, curTab = null, doneSteps = {};
+const MODE_NAMES = { old: 'old PID only', simple: 'Recovery simple', slope: 'Recovery slope' };
+const PH = { off: 'off (PID decides)', heat: 'Heating (full heat)', coast: 'Coast (heater off)' };
+
+function fields() {
+  const s = sim, sm = simSummary(s);
+  return [
+    ['Time', s.t.toFixed(1) + ' s'], ['Boiler', s.pv.toFixed(1) + ' °C'], ['Element', s.Te.toFixed(1) + ' °C'],
+    ['Setpoint', s.set.sp + ' °C'], ['Recovery', s.set.mode === 'old' ? 'not used' : PH[s.phase]],
+    ['Heater', s.out.toFixed(0) + ' %'], ['Pump', s.pump ? 'on' : 'off'], ['Steam', s.steam ? 'on' : 'off'],
+    ['Heater allowed', s.heaterAllowed ? 'yes' : 'no'], ['Sensor', s.sensorValid ? 'ok' : 'FAILED'],
+    ['Peak overshoot', sm.peak.toFixed(1) + ' °C'], ['Within ±1 °C for good since', sm.settle === null ? 'not yet' : sm.settle.toFixed(1) + ' s'],
+    ['Recovery starts', String(s.recStarts)], ['Pump ran (shot memory)', s.rec.pumpRan ? 'yes' : 'no'], ['Controller', MODE_NAMES[s.set.mode]]
+  ];
+}
+function renderState() {
+  const f = fields(); let h = '';
+  for (const [k, v] of f) h += '<div class="f' + (prevShown[k] !== undefined && prevShown[k] !== v && !['Time', 'Boiler', 'Element', 'Heater'].includes(k) ? ' chg' : '') + '"><b>' + k + '</b><span>' + v + '</span></div>';
+  $('state').innerHTML = h; prevShown = {}; f.forEach(([k, v]) => prevShown[k] = v);
+  $('log').textContent = sim.log.slice(-8).join('\n'); $('log').scrollTop = 1e6;
+}
+function renderChart() {
+  const W = 900, H = 360, L = 40, R = 10, T = 8, TH = 250, HB = 290, HH = 55;
+  const tmax = Math.max(60, Math.ceil(sim.t / 60) * 60), ymin = 20, ymax = 120;
+  const X = t => L + (W - L - R) * t / tmax, Y = v => T + TH * (1 - (v - ymin) / (ymax - ymin)), YH = p => HB + HH * (1 - p / 100);
+  const css = n => 'var(--' + n + ')';
+  let g = '';
+  for (let v = 20; v <= 120; v += 20) g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${css('line')}"/><text x="${L - 4}" y="${Y(v) + 4}" text-anchor="end" font-size="11" fill="${css('mut')}">${v}</text>`;
+  const step = tmax > 300 ? 60 : 30;
+  for (let t = 0; t <= tmax; t += step) g += `<text x="${X(t)}" y="${HB + HH + 16}" text-anchor="middle" font-size="11" fill="${css('mut')}">${t}s</text>`;
+  const h = sim.hist;
+  let i = 0;
+  while (i < h.length) { // phase bands + pump bar
+    let j = i; while (j + 1 < h.length && h[j + 1][4] === h[i][4]) j++;
+    if (h[i][4] !== 'off') g += `<rect x="${X(h[i][0])}" y="${T}" width="${Math.max(1, X(h[j][0]) - X(h[i][0]))}" height="${TH + HH + 40}" fill="${h[i][4] === 'heat' ? css('acc2') : css('coast')}" opacity=".9"/>`;
+    i = j + 1;
+  }
+  i = 0; while (i < h.length) { if (h[i][5]) { let j = i; while (j + 1 < h.length && h[j + 1][5]) j++; g += `<rect x="${X(h[i][0])}" y="${HB - 8}" width="${Math.max(1, X(h[j][0]) - X(h[i][0]))}" height="4" fill="${css('warn')}"/>`; i = j + 1; } else i++; }
+  g += `<line x1="${L}" x2="${W - R}" y1="${Y(sim.set.sp)}" y2="${Y(sim.set.sp)}" stroke="${css('fg')}" stroke-dasharray="2 3"/>`;
+  const pl = k => h.map(p => X(p[0]).toFixed(1) + ',' + Y(p[k]).toFixed(1)).join(' ');
+  if (h.length > 1) {
+    g += `<polyline points="${pl(2)}" fill="none" stroke="${css('mut')}" stroke-dasharray="4 3" stroke-width="1.5"/>`;
+    g += `<polyline points="${pl(1)}" fill="none" stroke="${css('acc')}" stroke-width="2.2"/>`;
+    g += `<polyline points="${h.map(p => X(p[0]).toFixed(1) + ',' + YH(p[3]).toFixed(1)).join(' ')}" fill="none" stroke="${css('fg')}" stroke-width="1.2"/>`;
+  }
+  g += `<text x="${L}" y="${HB - 14}" font-size="11" fill="${css('mut')}">Heater %</text>`;
+  $('chart').innerHTML = g;
+}
+function render() { renderState(); renderChart(); }
+function act(fn) { return () => { fn(); render(); }; }
+
+function buildFree() {
+  const B = (label, fn, cls) => { const b = document.createElement('button'); b.textContent = label; if (cls) b.className = cls; b.onclick = act(fn); return b; };
+  const free = $('free');
+  [['Heater on/off', () => { sim.heaterAllowed = !sim.heaterAllowed; logEv(sim, 'Heater allowed: ' + (sim.heaterAllowed ? 'yes' : 'no')); }],
+   ['Start shot 30 s', () => startShot(sim)],
+   ['Pump on/off', () => { sim.pump = !sim.pump; sim.pumpUntil = null; logEv(sim, 'Pump ' + (sim.pump ? 'on' : 'off')); }],
+   ['Steam on/off', () => { sim.steam = !sim.steam; logEv(sim, 'Steam ' + (sim.steam ? 'on' : 'off')); }],
+   ['Sensor fail 3 s', () => { sim.sensorValid = false; sim.failUntil = sim.t + 3; logEv(sim, 'Sensor fails 3 s'); }],
+   ['Run 10 s', () => simRun(sim, 10)], ['Run 60 s', () => simRun(sim, 60)], ['Run to end', () => simToEnd(sim)],
+   ['Reset cold', () => { resetSim(sim, 'cold'); curTab = null; showTab(null); }],
+   ['Reset at setpoint (hot)', () => { resetSim(sim, 'hot'); curTab = null; showTab(null); }]
+  ].forEach(([l, f]) => free.appendChild(B(l, f, l.startsWith('Run') ? 'p' : '')));
+  const S = $('settings'), st = sim.set;
+  const num = (key, label, step) => { const l = document.createElement('label'); l.textContent = label; const i = document.createElement('input'); i.type = 'number'; i.step = step || 'any'; i.value = st[key]; i.onchange = () => { st[key] = parseFloat(i.value); }; l.appendChild(i); S.appendChild(l); };
+  num('sp', 'Setpoint °C'); num('recoveryBand', 'Recovery band °C'); num('coastDelta', 'Coast cutoff °C'); num('shotCoastDelta', 'Shot Coast cutoff °C');
+  num('coastMaxS', 'Coast limit s'); num('Kp', 'Kp'); num('Tn', 'Tn s'); num('Kd', 'Kd'); num('Iclamp', 'I clamp %'); num('iAfterReset', 'I after reset %'); num('endT', 'Run-to-end time s');
+  const l = document.createElement('label'); l.textContent = 'Sensor noise ±0.1 °C'; const c = document.createElement('input'); c.type = 'checkbox'; c.onchange = () => { st.noise = c.checked; }; l.appendChild(c); S.appendChild(l);
+  $('mode').onchange = () => { st.mode = $('mode').value; };
+}
+function showTab(id) {
+  curTab = id; doneSteps = {};
+  [...$('tabs').children].forEach((b, i) => b.className = SCENARIOS[i].id === id ? 'on' : '');
+  const box = $('scn');
+  if (id === null) { box.innerHTML = '<span class="mut">Pick a walkthrough above. It resets the machine to a known state.</span>'; return; }
+  const sc = SCENARIOS.find(x => x.id === id);
+  resetSim(sim, sc.kind);
+  box.innerHTML = '<p><b>' + sc.id + '. ' + sc.name + '</b><br>' + sc.text + '</p><p class="small"><b>Watch:</b> ' + sc.watch + '</p><div class="row" id="steps"></div><div class="small mut">Press the steps in order. Press the tab again to start over.</div>';
+  sc.steps.forEach(([label, fn], i) => {
+    const b = document.createElement('button'); b.textContent = (i + 1) + '. ' + label; b.className = 'p';
+    b.onclick = () => { fn(sim); b.className = 'done'; render(); };
+    $('steps').appendChild(b);
+  });
+  render();
+}
+function buildTabs() {
+  SCENARIOS.forEach(sc => { const b = document.createElement('button'); b.textContent = sc.id + '. ' + sc.name; b.onclick = () => showTab(sc.id); $('tabs').appendChild(b); });
+}
+const f1 = (v, d) => v === null ? '—' : v.toFixed(d === undefined ? 1 : d);
+function buildTable() {
+  let h = '<tr><th>Scenario / controller</th><th>Peak overshoot °C</th><th>Time to ±1 °C (s)</th><th>Recovery starts</th></tr>';
+  SCENARIOS.forEach(sc => {
+    h += '<tr class="sc"><td colspan="4">' + sc.id + '. ' + sc.name + '</td></tr>';
+    ['old', 'simple', 'slope'].forEach(m => {
+      const r = runScenario(sc, m, sim.set);
+      h += '<tr><td>' + MODE_NAMES[m] + '</td><td>' + f1(r.peak) + '</td><td>' + f1(r.settle) + '</td><td>' + r.recStarts + '</td></tr>';
+    });
+  });
+  $('tbl').innerHTML = h; $('tnote').textContent = 'Computed with setpoint ' + sim.set.sp + ' °C, noise ' + (sim.set.noise ? 'on' : 'off') + '.';
+}
+function buildModel() {
+  const P = PHYS;
+  $('model').innerHTML = MODEL_TEXT(P);
+}
+const MODEL_TEXT = P => '<b>Thermal model.</b> Two parts, 0.1 s steps. Element: dTe/dt = ' + P.a + '&middot;heater &minus; ' + P.kEW + '&middot;(Te&minus;Tw). Water/sensor: dTw/dt = ' + P.kWE + '&middot;(Te&minus;Tw) &minus; ' + P.kL + '&middot;(Tw&minus;' + P.Ta + ') &minus; ' + P.kP + '&middot;flow&middot;(Tw&minus;' + P.Tin + '). Flow follows the pump with a ' + P.tauP + ' s lag (so the boiler keeps falling a few seconds after the pump stops). Heater is burst-fired in 1 s windows (10 passes). Sensor reads Tw every 0.5 s, rounded to 0.1 &deg;C.<br><b>Simplified PID.</b> out = Kp&middot;err + I &minus; Kd&middot;(filtered rate of boiler). I grows by Kp/Tn&middot;err per sample, clamped 0 to I clamp. The Kd term is my own addition: it is what makes the old controller cut the heater at about 96 &deg;C with setpoint 100 &deg;C. On Recovery hand-over the PID resets (I = "I after reset").<br><b>Not modelled:</b> steam load (steam on only switches Recovery off), brew head, sensor delay.<br><b>Calibration:</b> see the fit below.<div id="fit"></div>';
+function buildFit() {
+  const sc = SCENARIOS, set = Object.assign(defaultSettings(), { mode: 'old' });
+  const a = newSim(Object.assign({}, set)); resetSim(a, 'cold'); simRun(a, 600);
+  const b = newSim(Object.assign({}, set)); resetSim(b, 'hot'); startShot(b); simRun(b, 300);
+  const hot = newSim(Object.assign({}, set)); resetSim(hot, 'hot'); simRun(hot, 120);
+  let t80, t90; for (const h of a.hist) { if (t80 === undefined && h[1] >= 80) t80 = h[0]; if (t90 === undefined && h[1] >= 90) t90 = h[0]; }
+  const rate = 600 / (t90 - t80);
+  const row = (n, m, me) => '<tr><td>' + n + '</td><td>' + m + '</td><td>' + me + '</td></tr>';
+  $('fit').innerHTML = '<table style="margin-top:6px"><tr><th>Old PID only</th><th>Measured</th><th>Model</th></tr>' +
+    row('Cold: heating rate 80 to 90 °C', '~33 °C/min', f1(rate) + ' °C/min') +
+    row('Cold: heater 0 % at', '96.4 °C, ~145 s', f1(a.cutPv) + ' °C, ' + f1(a.cutT, 0) + ' s') +
+    row('Cold: peak', '111.1 °C at ~200 s', f1(a.peak + a.set.sp) + ' °C at ' + f1(a.peakT, 0) + ' s') +
+    row('Shot: lowest', '87.2 °C at ~35 s', f1(b.troughPv) + ' °C at ' + f1(b.troughT, 0) + ' s') +
+    row('Shot: heater 0 % at', '96.5 °C, ~65 s', f1(b.cutPv) + ' °C, ' + f1(b.cutT, 0) + ' s') +
+    row('Shot: peak', '107.1 °C at ~117 s', f1(b.peak + b.set.sp) + ' °C at ' + f1(b.peakT, 0) + ' s') +
+    row('Idle at 100 °C: heater needs', '10–20 %', (idleU() * 100).toFixed(0) + ' %') + '</table>';
+}
+buildFree(); buildTabs(); buildModel(); buildFit(); $('recalc').onclick = buildTable; buildTable(); showTab(1);
+</script>
+</body>
+</html>
