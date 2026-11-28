@@ -1133,7 +1133,9 @@ interval:
 
           // Persistent state
           static uint32_t last_ms = millis();
-          static float last_temp = NAN;
+          static float prev_sample_pv = NAN;   // PV at the previous used sensor sample (NAN: none yet)
+          static uint32_t prev_sample_ms = 0;  // its boiler_sample_ms
+          static float d_slope = 0.0f;         // held PV slope (°C/s), clamped, from the last new sample
           static float d_filt = 0.0f;        // filtered D term
           static float Iacc = 0.0f;          // raw integral accumulator (pre-Ki)
           static uint32_t last_seen_sample_ms = 0;  // boiler_sample_ms at the previous pass, for the log's fresh flag
@@ -1152,7 +1154,7 @@ interval:
 
           if (!id(heater_allowed) || !id(brew_boiler_temp).has_state() || isnan(id(brew_boiler_temp).state)) {
             id(heater_ssr).turn_off();
-            reset_pid_state(); last_temp = NAN;
+            reset_pid_state(); prev_sample_pv = NAN; d_slope = 0.0f;
             rec_phase = REC_OFF; pump_ran = false;
             window_start_ms = millis();
             return;
@@ -1183,26 +1185,37 @@ interval:
           if (Tn > 0.0f) Ki = Kp / Tn;
           const float Kd = Kp * Tv;
 
+          bool d_new_sample = false;  // D filter steps only on a new sample
+
           // Process variables
           const float pv = id(brew_boiler_temp).state;
           const float err = setpoint - pv;
 
-          if (isnan(last_temp)) last_temp = pv;
-          const float d_meas = (pv - last_temp) / dt;
+          // New sensor sample since the previous pass? Shared by D and the log.
+          const uint32_t sample_ms = id(boiler_sample_ms);
+          const bool fresh = sample_ms != last_seen_sample_ms;
 
-          // Clamp implausible sensor jumps (TSIC glitches)
-          const float max_dpv = 1.2f;  // °C per second, was 2.0
-          float d_meas_clamped = d_meas;
-          if (d_meas_clamped > max_dpv) d_meas_clamped = max_dpv;
-          if (d_meas_clamped < -max_dpv) d_meas_clamped = -max_dpv;
+          // Slope per new sample over real sample time: per pass it is 0 four times, then one 0.1 °C step spikes D.
+          if (isnan(prev_sample_pv)) {
+            prev_sample_pv = pv; prev_sample_ms = sample_ms; d_slope = 0.0f;  // first sample after a reset: slope 0
+          } else if (fresh) {
+            const float sample_dt = (sample_ms - prev_sample_ms) / 1000.0f;
+            float slope = (sample_dt > 0.0f && sample_dt <= 5.0f) ? (pv - prev_sample_pv) / sample_dt : 0.0f;
+            // Clamp implausible jumps (bad readings); real heat-up peaks at about 0.7 °C/s
+            const float max_dpv = 1.2f;  // °C per second, was 2.0
+            if (slope > max_dpv) slope = max_dpv;
+            if (slope < -max_dpv) slope = -max_dpv;
+            d_slope = slope;
+            prev_sample_pv = pv; prev_sample_ms = sample_ms;
+            d_new_sample = true;
+          }
 
           // Deadband to stop integrating sensor quantisation noise, was 0.05 originally
           const float integral_deadband = 0.1f;  // °C
 
-          // does not work! if (fabsf(err) <= integral_deadband) d_meas_clamped = 0.0f; // added later
           const float P = Kp * err;
-          const float D_raw = -Kd * d_meas_clamped;
-          d_filt = d_alpha * D_raw + (1.0f - d_alpha) * d_filt;
+          const float D_raw = -Kd * d_slope;
+          if (d_new_sample) d_filt = d_alpha * D_raw + (1.0f - d_alpha) * d_filt;  // once per sample, so a held D stays held
           const float D = d_filt;
 
           // Conditional integration with deadband
@@ -1232,7 +1245,6 @@ interval:
           //   Start: no pump, no steam, PV < SP - recovery_band. Heat = 100 % until PV >= SP - cutoff.
           //   Coast = 0 % until PV >= SP - rec_handover_margin or rec_coast_max_ms passed, then hand over.
           //   cutoff is shot_coast_delta if the pump ran since the last hand-over, else coast_delta.
-          const bool fresh = id(boiler_sample_ms) != last_seen_sample_ms;  // used by the log
           if (id(pump_on)) pump_ran = true;
           if (id(pump_on) || id(steam_mode_active)) {
             // pump or steam: Recovery never starts, and leaves at once
@@ -1280,8 +1292,6 @@ interval:
             id(heater_ssr).turn_off();
           }
 
-          last_temp = pv;
-
           // Store heater output level for display
           id(heater_output_level) = out_pct / 100.0f;
 
@@ -1319,18 +1329,17 @@ interval:
 
             // One CSV line per pass: PID,<millis>,<fresh>,<age_ms>,<SP>,<PV>,<err>,<d_meas>,
             // <P>,<I>,<Iacc>,<D>,<u_unclamped>,<out>,<ssr>,<brew>,<pump>,<valve>,<steam>,<rec>
-            const uint32_t sample_ms = id(boiler_sample_ms);
             const char *rec_name = rec_phase == REC_HEAT ? "heat" : (rec_phase == REC_COAST ? "coast" : "off");
             ESP_LOGI("PID_DEBUG",
                      "PID,%lu,%d,%lu,%.2f,%.2f,%.3f,%.3f,%.2f,%.2f,%.2f,%.2f,%.1f,%.1f,%d,%d,%d,%d,%d,%s",
                      (unsigned long) now_ms, fresh ? 1 : 0,
-                     (unsigned long) (now_ms - sample_ms), setpoint, pv, err, d_meas,
+                     (unsigned long) (now_ms - sample_ms), setpoint, pv, err, d_slope,
                      P, I_log, Iacc, D_log, u_unclamped, out_pct, id(heater_ssr).state ? 1 : 0,
                      (id(brewing_active) || id(continuous_brew_active)) ? 1 : 0,
                      id(pump_on) ? 1 : 0, id(valve_on) ? 1 : 0, id(steam_mode_active) ? 1 : 0,
                      rec_name);
           }
-          last_seen_sample_ms = id(boiler_sample_ms);
+          last_seen_sample_ms = sample_ms;
 
   # Timer handling (preserved from original)
   - interval: 1s
