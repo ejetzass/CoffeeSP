@@ -1817,9 +1817,11 @@ script:
                 text: "Cooling"
             - script.execute: cancel_steam_timer
             - delay: 2s
+            # Keep a fault status (Temp invalid, Overtemp) on screen: no "Idle"
+            # while the heater is not allowed.
             - if:
                 condition:
-                  lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+                  lambda: 'return id(heater_allowed) && !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
                 then:
                   - script.execute:
                       id: publish_status
