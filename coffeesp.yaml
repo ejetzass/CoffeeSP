@@ -75,6 +75,15 @@ logger:
 api:
   encryption:
     key: !secret coffeesp_api_key
+  # Boot logs are gone before a log client connects, so repeat the reset reason (#13).
+  on_client_connected:
+    - delay: 2s
+    - logger.log:
+        level: WARN
+        format: "Reset reason: %s"
+        args: ['id(reset_reason).state.c_str()']
+
+debug:
 
 ota:
   - platform: esphome
@@ -319,6 +328,13 @@ text_sensor:
     web_server:
       sorting_group_id: group_sensors
 
+  # Why the controller last restarted (#13): brownout, panic, watchdog or power-on.
+  - platform: debug
+    reset_reason:
+      id: reset_reason
+      name: "Reset Reason"
+      web_server:
+        sorting_group_id: group_sensors
 
 
 number:
