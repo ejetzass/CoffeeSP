@@ -370,7 +370,7 @@ number:
     step: 0.1
     optimistic: true
     restore_value: true
-    initial_value: 48.0
+    initial_value: 24.0
     web_server:
       sorting_group_id: group_pid_settings
 
@@ -435,7 +435,7 @@ number:
     step: 0.01
     optimistic: true
     restore_value: true
-    initial_value: 0.24
+    initial_value: 0.75
     web_server:
       sorting_group_id: group_pid_settings
 
