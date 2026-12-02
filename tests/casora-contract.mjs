@@ -6,6 +6,8 @@
 //
 //   node tests/casora-contract.mjs [--ref <git ref>]
 //   CASORA_REPO=<path> overrides the Casora checkout (default ~/casora-haus/casora).
+// Exit 0: every check passes. Exit 1: a check fails. Exit 2: the test cannot run (a tool, the
+// checkout or the ref is missing); one "CANNOT RUN" line says why.
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
@@ -19,6 +21,16 @@ const argRef = process.argv.indexOf('--ref');
 const ref = argRef > 0 ? process.argv[argRef + 1] : PRODUCTION_REF;
 const repo = process.env.CASORA_REPO || path.join(os.homedir(), 'casora-haus', 'casora');
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// Runs a command the test needs; when it cannot run, the test cannot say pass or fail.
+const need = (what, cmd, args, opts) => {
+  try {
+    return execFileSync(cmd, args, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'], ...opts });
+  } catch (e) {
+    console.log(`CANNOT RUN  ${what}: ${e.code === 'ENOENT' ? `${cmd} not found` : `${cmd} failed`}`);
+    process.exit(2);
+  }
+};
 
 // --- Entities from the firmware config -------------------------------------------------------
 const TO_JSON = `
@@ -40,9 +52,8 @@ for dom in ['sensor', 'binary_sensor', 'text_sensor', 'number', 'switch', 'butto
                 if isinstance(v, dict): add(dom, v)
 print(json.dumps({'device': cfg['esphome']['friendly_name'], 'entities': out}))
 `;
-const config = JSON.parse(execFileSync('python3', ['-c', TO_JSON], {
-  input: execFileSync('esphome', ['config', 'coffeesp.yaml'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }),
-  encoding: 'utf8',
+const config = JSON.parse(need('read the entity names (python3 with PyYAML)', 'python3', ['-c', TO_JSON], {
+  input: need('read the firmware config (esphome, secrets.yaml)', 'esphome', ['config', 'coffeesp.yaml'], { cwd: root }),
 }));
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 // An entity on a child device gets that device's name in front, as in Home Assistant.
@@ -58,7 +69,7 @@ const entityId = (domain, name) => {
 globalThis.window = globalThis;
 globalThis.document = { querySelector: () => null };
 globalThis.localStorage = { getItem: () => null, setItem() {} };
-new Function(execFileSync('git', ['-C', repo, 'show', `${ref}:${MODULE}`], { encoding: 'utf8' }))();
+new Function(need(`read Casora's coffee module at ${ref} in ${repo}`, 'git', ['-C', repo, 'show', `${ref}:${MODULE}`]))();
 const K = window._casoraCoffee;
 
 const entities = {}, states = {};
