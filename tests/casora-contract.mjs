@@ -27,9 +27,11 @@ class L(yaml.SafeLoader): pass
 L.add_multi_constructor('!', lambda l, s, n: None)
 cfg = yaml.load(sys.stdin, L)
 out = []
+devices = {str(d['id']): d['name'] for d in cfg['esphome'].get('devices') or []}
 def add(dom, c):
     if isinstance(c, dict) and c.get('name') and not c.get('internal'):
-        out.append({'domain': dom, 'name': c['name'], 'category': c.get('entity_category')})
+        out.append({'domain': dom, 'name': c['name'], 'category': c.get('entity_category'),
+                    'options': c.get('options'), 'subdevice': devices.get(str(c.get('device_id')))})
 for dom in ['sensor', 'binary_sensor', 'text_sensor', 'number', 'switch', 'button', 'select']:
     for c in cfg.get(dom) or []:
         add(dom, c)
@@ -43,10 +45,12 @@ const config = JSON.parse(execFileSync('python3', ['-c', TO_JSON], {
   encoding: 'utf8',
 }));
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
-const idOf = (domain, name) => `${domain === 'text_sensor' ? 'sensor' : domain}.${slug(config.device + ' ' + name)}`;
+// An entity on a child device gets that device's name in front, as in Home Assistant.
+const idOf = (domain, name, sub) => `${domain === 'text_sensor' ? 'sensor' : domain}.${slug((sub || config.device) + ' ' + name)}`;
+const idOfEntity = (e) => idOf(e.domain, e.name, e.subdevice);
 const entityId = (domain, name) => {
   const id = idOf(domain, name);
-  if (!config.entities.some((e) => idOf(e.domain, e.name) === id)) throw new Error(`firmware has no entity ${id}`);
+  if (!config.entities.some((e) => idOfEntity(e) === id)) throw new Error(`firmware has no entity ${id}`);
   return id;
 };
 
@@ -59,15 +63,25 @@ const K = window._casoraCoffee;
 
 const entities = {}, states = {};
 for (const e of config.entities) {
-  const id = idOf(e.domain, e.name);
-  entities[id] = { entity_id: id, platform: 'esphome', device_id: 'd', translation_key: null, entity_category: e.category || null };
-  states[id] = { entity_id: id, state: 'unknown', attributes: { friendly_name: `${config.device} ${e.name}` }, last_changed: new Date().toISOString() };
+  const id = idOfEntity(e);
+  const dev = e.subdevice ? 's' : 'd';
+  entities[id] = { entity_id: id, platform: 'esphome', device_id: dev, translation_key: null, entity_category: e.category || null };
+  states[id] = { entity_id: id, state: 'unknown', attributes: { friendly_name: `${e.subdevice || config.device} ${e.name}`, ...(e.options ? { options: e.options } : {}) }, last_changed: new Date().toISOString() };
 }
-const hass = { states, entities, devices: { d: { id: 'd', name: config.device } }, areas: {}, services: {} };
+const subName = (config.entities.find((e) => e.subdevice) || {}).subdevice;
+const calls = [];
+const hass = {
+  states, entities, areas: {}, services: {},
+  devices: { d: { id: 'd', name: config.device }, s: { id: 's', name: subName } },
+  callService: (domain, service, data) => { calls.push([domain, service, data.entity_id, data.option]); return Promise.resolve(); },
+};
 
 const POWER = entityId('switch', 'Power State');
 const STATUS = entityId('text_sensor', 'Operation State BSH Common Status OperationState');
 const PHASE = entityId('text_sensor', 'Program Phase');
+const PROGRAM = entityId('select', 'Program');
+const START = entityId('button', 'Start Pause');
+const STOP = entityId('button', 'Stop');
 
 // --- Assertions ------------------------------------------------------------------------------
 let failed = 0;
@@ -102,5 +116,39 @@ for (const [phase, want] of [['prebrewing', 'Brüht vor'], ['brewing', 'Brüht']
   states[PHASE].state = phase;
   check(`Program Phase ${phase} shows as ${want}`, K.status(c, states).phase, want);
 }
+
+// Program select, Start Pause and Stop (#18).
+check('program select role is Program', c.sel, PROGRAM);
+check('start role is Start Pause', c.start, START);
+check('stop role is Stop', c.stop, STOP);
+check('no pause role', c.pause, null);
+check('no per-drink start buttons', c.brew.length, 0);
+const programOptions = config.entities.find((e) => idOfEntity(e) === PROGRAM).options;
+for (const o of ['Soft Pre-infusion', 'Pressurized Pre-infusion', 'Straight', 'Purge']) {
+  check(`Program offers ${o}`, programOptions.includes(o), true);
+}
+
+// Continuous Brew and Backflush sit on the child device: Casora's device scan never sees them.
+const service = config.entities.filter((e) => e.subdevice);
+check('Continuous Brew is on the service device', service.some((e) => /Continuous Brew/.test(e.name)), true);
+check('Backflush is on the service device', service.some((e) => /Backflush/.test(e.name)), true);
+const seen = K.items(hass, STATUS).map((i) => i.entity_id);
+check('Casora sees no service-device entity', service.some((e) => seen.includes(idOfEntity(e))), false);
+check('start is no Continuous Brew or Backflush entity', /continuous|backflush/.test(c.start), false);
+
+// A start from Casora: choose the Program, then press Start Pause. Choosing alone starts nothing.
+states[POWER].state = 'on';
+states[STATUS].state = 'ready';
+states[PROGRAM].state = 'Purge';
+await K.start(hass, c, 'Straight', { wait: 0 });
+check('start calls select-option, then press on Start Pause',
+  JSON.stringify(calls), JSON.stringify([['select', 'select_option', PROGRAM, 'Straight'], ['button', 'press', START, undefined]]));
+
+// Naming rule: no other main-device entity ends in a Casora role word (Casora takes the first match).
+const ROLE_WORDS = ['brew', 'start', 'make', 'stop', 'cancel', 'pause', 'program', 'operationstate', 'powerstate'];
+const meant = new Set([POWER, STATUS, PROGRAM, START, STOP]);
+const clashes = config.entities.filter((e) => !e.subdevice && !meant.has(idOfEntity(e))
+  && ROLE_WORDS.some((w) => slug(e.name).replace(/_/g, '').endsWith(w))).map((e) => e.name);
+check(`no entity ends in a role word ${JSON.stringify(clashes)}`, clashes.length, 0);
 
 process.exit(failed ? 1 : 0);
