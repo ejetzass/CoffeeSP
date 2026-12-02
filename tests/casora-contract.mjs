@@ -124,8 +124,18 @@ check('stop role is Stop', c.stop, STOP);
 check('no pause role', c.pause, null);
 check('no per-drink start buttons', c.brew.length, 0);
 const programOptions = config.entities.find((e) => idOfEntity(e) === PROGRAM).options;
-for (const o of ['Soft Pre-infusion', 'Pressurized Pre-infusion', 'Straight', 'Purge']) {
+for (const o of ['Soft Pre-infusion', 'Pressurized Pre-infusion', 'Straight', 'Purge', 'Steam']) {
   check(`Program offers ${o}`, programOptions.includes(o), true);
+}
+
+// Steam Mode is a Program (#19): the Program Phase tells heating up from steaming.
+states[POWER].state = 'on';
+states[STATUS].state = 'run';
+states[PROGRAM].state = 'Steam';
+for (const [phase, want] of [['heatingup', 'Dampf · Heizt auf'], ['steaming', 'Dampf · Milchschaum']]) {
+  states[PHASE].state = phase;
+  const s = K.status(c, states);
+  check(`Steam with Program Phase ${phase} shows as ${want}`, `${s.label} · ${s.phase}`, want);
 }
 
 // Continuous Brew and Backflush sit on the child device: Casora's device scan never sees them.
