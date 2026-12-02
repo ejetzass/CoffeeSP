@@ -110,6 +110,12 @@ for (const [power, word, want] of expected) {
   check(`Operation State ${word} (power ${power}) gives ${want}`, K.status(c, states).st, want);
 }
 
+// A temperature fault (XE, XT) switches Power State off before it publishes Operation State error.
+// The owner keeps that safety latch, so Casora shows "aus" for the real pair.
+states[POWER].state = 'off';
+states[STATUS].state = 'error';
+check('Operation State error with Power State off (temperature fault) gives aus', K.status(c, states).st, 'aus');
+
 states[POWER].state = 'on';
 states[STATUS].state = 'run';
 for (const [phase, want] of [['prebrewing', 'Brüht vor'], ['brewing', 'Brüht'], ['rinsing', 'Spült']]) {
