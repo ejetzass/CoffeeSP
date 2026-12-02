@@ -779,6 +779,7 @@ select:
       - "Pressurized Pre-infusion"
       - "Straight"
       - "Purge"
+      - "Steam"
     initial_option: "Straight"
     web_server:
       sorting_group_id: group_brew
@@ -1036,7 +1037,13 @@ button:
     web_server:
       sorting_group_id: group_brew
     on_press:
-      - script.execute: brew_abort
+      - if:
+          condition:
+            lambda: 'return id(steam_mode_active);'
+          then:
+            - script.execute: exit_steam_mode
+          else:
+            - script.execute: brew_abort
 
   # Starts the selected Program like the physical switch does. A Program
   # already running or an unknown Program value is refused with a reason.
@@ -1652,6 +1659,10 @@ script:
                 else if (program == "Pressurized Pre-infusion") id(brew_preinfusion)->execute();
                 else if (program == "Straight") id(brew_straight)->execute();
                 else if (program == "Purge") id(clean_purge)->execute();
+                else if (program == "Steam") {
+                  if (id(steam_mode_active)) id(refuse_start)->execute("Program running");
+                  else id(enter_steam_mode)->execute();
+                }
                 else id(refuse_start)->execute("unknown Program");
 
   # A refused start: Status text for the result display time and a WARN log.
@@ -2063,6 +2074,7 @@ script:
             - script.execute: cleaning_cancel
       - lambda: |-
           id(steam_mode_active) = true;
+          id(program_select).make_call().set_option("Steam").perform();
           id(brewing_active) = false;
           id(continuous_brew_active) = false;
           id(current_phase) = 5;
