@@ -24,6 +24,8 @@ substitutions:
   friendly_name: CoffeeSP
   # Boiler over-temperature cutoff (°C). Keep above the steam_set_temp maximum.
   boiler_max_temp: "148.0"
+  # The boiler is Ready (GLOSSARY.md) within this many °C of the active target, below or above.
+  ready_band: "2.0"
 
 esphome:
   name: ${device_name}
@@ -325,6 +327,25 @@ text_sensor:
     name: "${friendly_name} Status Code"
     update_interval: never
     icon: mdi:code-tags
+    web_server:
+      sorting_group_id: group_sensors
+
+  # Operation State and Program Phase for other systems (Casora, Home Assistant).
+  # Only publish_operation_state writes them. The long name makes Casora take CoffeeSP
+  # for a Home Connect coffee machine (local ADR 0001).
+  - platform: template
+    id: operation_state
+    name: "Operation State BSH Common Status OperationState"
+    update_interval: never
+    icon: mdi:coffee-maker-outline
+    web_server:
+      sorting_group_id: group_sensors
+
+  - platform: template
+    id: program_phase
+    name: "Program Phase"
+    update_interval: never
+    icon: mdi:progress-clock
     web_server:
       sorting_group_id: group_sensors
 
@@ -725,7 +746,7 @@ switch:
 
   - platform: template
     id: heater_enable
-    name: "Heating Element"
+    name: "Power State"
     icon: mdi:radiator
     optimistic: false
     web_server:
@@ -1360,6 +1381,7 @@ interval:
   # Timer handling (preserved from original)
   - interval: 1s
     then:
+      - script.execute: publish_operation_state
       - lambda: |-
           const uint32_t now = millis();
 
@@ -1418,6 +1440,56 @@ script:
       - lambda: |-
           id(machine_status_code).publish_state(code);
           id(machine_status_text).publish_state(text);
+      - script.execute: publish_operation_state
+
+  # The one mapping table from Status Code to (Operation State, Program Phase), in
+  # Home Connect's words. "@band" and "@steam" depend on whether the boiler is Ready.
+  # Runs on every status and once a second, because Ready changes without a new code.
+  - id: publish_operation_state
+    mode: single
+    then:
+      - lambda: |-
+          if (!id(machine_status_code).has_state()) return;
+          struct Row { const char *code; const char *state; const char *phase; };
+          static const Row TABLE[] = {
+              {"IH", "inactive", ""}, {"IP", "inactive", ""}, {"MF", "inactive", ""},
+              {"I0", "@band", ""},
+              {"MC", "heating", ""},
+              {"MT", "run", "@steam"},
+              {"PW", "run", "prebrewing"}, {"PB", "run", "prebrewing"}, {"PR", "run", "brewing"},
+              {"SW", "run", "prebrewing"}, {"SR", "run", "brewing"},
+              {"RR", "run", "brewing"},
+              {"CR", "run", "brewing"},
+              {"KO", "run", "rinsing"}, {"KR", "run", "rinsing"}, {"KP", "run", "rinsing"},
+              {"PF", "finished", ""}, {"SF", "finished", ""}, {"RF", "finished", ""},
+              {"CF", "finished", ""}, {"KF", "finished", ""},
+              {"PS", "aborting", ""}, {"SS", "aborting", ""}, {"RS", "aborting", ""},
+              {"CS", "aborting", ""}, {"KS", "aborting", ""},
+              {"XE", "error", ""}, {"XT", "error", ""},
+          };
+          const std::string &code = id(machine_status_code).state;
+          const float target = id(steam_mode_active) ? id(steam_set_temp)->state : id(brew_set_temp)->state;
+          const bool ready = id(brew_boiler_temp).has_state() && !isnan(id(brew_boiler_temp).state) &&
+                             fabsf(id(brew_boiler_temp).state - target) <= ${ready_band};
+          const char *state = "error";
+          const char *phase = "";
+          bool known = false;
+          for (const Row &row : TABLE) {
+            if (code != row.code) continue;
+            known = true;
+            state = row.state;
+            phase = row.phase;
+            break;
+          }
+          if (!strcmp(state, "@band")) state = ready ? "ready" : "heating";
+          if (!strcmp(phase, "@steam")) phase = ready ? "steaming" : "heatingup";
+          if (!id(operation_state).has_state() || id(operation_state).state != state) {
+            id(operation_state).publish_state(state);
+            if (!known) ESP_LOGW("operation_state", "Unknown Status Code %s, Operation State error", code.c_str());
+          }
+          if (!id(program_phase).has_state() || id(program_phase).state != phase) {
+            id(program_phase).publish_state(phase);
+          }
 
   # Status for a boiler temperature that blocks the heater.
   - id: publish_temp_fault
