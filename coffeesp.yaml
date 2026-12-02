@@ -160,6 +160,12 @@ globals:
   # Status text shown before a refused start; restored after the result display time.
   - id: refused_prev_text
     type: std::string
+  # Finished Brew modes, kept through reboots. Written to flash once per finished
+  # shot (a few per day), not on every second.
+  - id: coffee_count
+    type: uint32_t
+    restore_value: yes
+    initial_value: '0'
   - id: brewing_active
     type: bool
     restore_value: no
@@ -1092,6 +1098,30 @@ button:
           id(steam_timer_start_ms) = millis();
 
 sensor:
+  # Elapsed / planned time of the running Program, for Casora's progress ring.
+  # Only publish_operation_state writes it.
+  - platform: template
+    id: program_progress
+    name: "Program Progress"
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
+    icon: mdi:progress-clock
+    web_server:
+      sorting_group_id: group_sensors
+
+  # Finished Brew modes (not Purge, Continuous Brew or an aborted shot). Casora shows it as "Kaffee".
+  - platform: template
+    id: coffee_counter
+    name: "Coffee Counter"
+    accuracy_decimals: 0
+    state_class: total_increasing
+    update_interval: never
+    icon: mdi:coffee
+    web_server:
+      sorting_group_id: group_sensors
+
   - platform: tsic
     id: brew_boiler_temp
     name: "Boiler Temperature"
@@ -1574,6 +1604,35 @@ script:
             id(program_phase).publish_state(phase);
           }
 
+          // Program Progress: the display's own planned time (total_duration_ms, set when a
+          // Brew mode starts) or the Purge step. 100 at finished, 0 when nothing runs,
+          // none (NaN) in Steam and when a running Program has no planned time.
+          const uint32_t now = millis();
+          float progress = 0.0f;
+          if (id(steam_mode_active)) {
+            progress = NAN;
+          } else if (!strcmp(state, "finished")) {
+            progress = 100.0f;
+          } else if (!strcmp(state, "run")) {
+            uint32_t elapsed = 0, planned = 0;
+            if (id(brewing_active) && id(total_duration_ms) > 0) {
+              elapsed = now - id(total_start_ms);
+              planned = id(total_duration_ms);
+            } else if (id(cleaning_mode) == 2 && id(cleaning_step_duration_ms) > 0) {
+              elapsed = now - id(cleaning_step_start_ms);
+              planned = id(cleaning_step_duration_ms);
+            }
+            if (planned > 0) progress = fminf(100.0f, roundf(100.0f * elapsed / planned));
+          }
+          const bool progress_changed = !id(program_progress).has_state() ||
+              (isnan(progress) != isnan(id(program_progress).state)) ||
+              (!isnan(progress) && progress != id(program_progress).state);
+          if (progress_changed) id(program_progress).publish_state(progress);
+
+          if (!id(coffee_counter).has_state() || id(coffee_counter).state != id(coffee_count)) {
+            id(coffee_counter).publish_state(id(coffee_count));
+          }
+
   # Start Pause: the selected Program starts through its existing start script,
   # under the physical switch's rule (nothing else is running).
   - id: start_selected_program
@@ -1721,6 +1780,7 @@ script:
           id(phase_start_ms) = now;
           id(current_phase) = id(steam_mode_active) ? 5 : 0;
           if (id(brew_cycle_success)) {
+            id(coffee_count)++;
             const uint32_t display_ms = static_cast<uint32_t>(id(result_display_time)->state * 1000.0f);
             id(brew_finish_display_until) = now + display_ms;
             if (id(last_brew_type) == 1) {

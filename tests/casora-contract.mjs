@@ -144,6 +144,13 @@ await K.start(hass, c, 'Straight', { wait: 0 });
 check('start calls select-option, then press on Start Pause',
   JSON.stringify(calls), JSON.stringify([['select', 'select_option', PROGRAM, 'Straight'], ['button', 'press', START, undefined]]));
 
+// Program Progress and Coffee Counter (#20).
+const PROGRESS = entityId('sensor', 'Program Progress');
+const COUNTER = entityId('sensor', 'Coffee Counter');
+check('progress role is Program Progress', c.progress, PROGRESS);
+check('one counter, Coffee Counter', JSON.stringify(c.counters.map((x) => x.id)), JSON.stringify([COUNTER]));
+check('the counter shows as Kaffee', (c.counters[0] || {}).label, 'Kaffee');
+
 // Naming rule: no other main-device entity ends in a Casora role word (Casora takes the first match).
 const ROLE_WORDS = ['brew', 'start', 'make', 'stop', 'cancel', 'pause', 'program', 'operationstate', 'powerstate'];
 const meant = new Set([POWER, STATUS, PROGRAM, START, STOP]);
