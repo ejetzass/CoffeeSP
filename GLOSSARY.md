@@ -67,3 +67,11 @@ _Avoid_: status, status text, mode
 **Status Code**:
 The two-letter code that says exactly which step or fault the machine is in, for diagnosis by people who know the machine.
 _Avoid_: operation state, error code
+
+**Program Progress**:
+How far the running Program is, as a percentage. It is 100 when the Program has finished and 0 when nothing runs. A Program without a planned time shows 0 while it runs, and Steam Mode has none.
+_Avoid_: progress bar, percent done
+
+**Coffee Counter**:
+The number of finished coffees. It counts only Brew modes that ran to the end, not an aborted shot, Purge or Continuous Brew.
+_Avoid_: shot count, brew count

@@ -24,10 +24,26 @@ substitutions:
   friendly_name: CoffeeSP
   # Boiler over-temperature cutoff (°C). Keep above the steam_set_temp maximum.
   boiler_max_temp: "148.0"
+  # The boiler is Ready (GLOSSARY.md) within this many °C of the active target, below or above.
+  ready_band: "2.0"
+  # Nothing is running: no brew, no Continuous Brew, no Purge or Backflush. The physical
+  # switches and Start Pause start something only when this holds.
+  nothing_running: "(!id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0)"
+  # Program names: the Program select options and everything that sets or compares them.
+  program_soft: "Soft Pre-infusion"
+  program_pressurized: "Pressurized Pre-infusion"
+  program_straight: "Straight"
+  program_purge: "Purge"
+  program_steam: "Steam"
 
 esphome:
   name: ${device_name}
   friendly_name: ${friendly_name}
+  # Continuous Brew and Backflush live here: Home Assistant has them, Casora never sees them.
+  devices:
+    - id: service_device
+      name: "CoffeeSP Service"
+      relation: child
   comment: "ESPHome PID controller with xs5871 TSIC integration, SH1106 128x64 display and relay control based on CleverCoffee PCB v1.6"
   project:
     name: coffeesp.espresso_controller
@@ -150,6 +166,15 @@ external_components:
   - source: github://xs5871/esphome-tsic@9a2db98472c175ae021d118c26b140b44e277b2d
 
 globals:
+  # Status text shown before a refused start; restored after the result display time.
+  - id: refused_prev_text
+    type: std::string
+  # Finished Brew modes, kept through reboots. Written to flash once per finished
+  # shot (a few per day), not on every second.
+  - id: coffee_count
+    type: uint32_t
+    restore_value: yes
+    initial_value: '0'
   - id: brewing_active
     type: bool
     restore_value: no
@@ -323,8 +348,28 @@ text_sensor:
   - platform: template
     id: machine_status_code
     name: "${friendly_name} Status Code"
+    entity_category: diagnostic
     update_interval: never
     icon: mdi:code-tags
+    web_server:
+      sorting_group_id: group_sensors
+
+  # Operation State and Program Phase for other systems (Casora, Home Assistant).
+  # Only publish_operation_state writes them. The long name makes Casora take CoffeeSP
+  # for a Home Connect coffee machine (local ADR 0001).
+  - platform: template
+    id: operation_state
+    name: "Operation State BSH Common Status OperationState"
+    update_interval: never
+    icon: mdi:coffee-maker-outline
+    web_server:
+      sorting_group_id: group_sensors
+
+  - platform: template
+    id: program_phase
+    name: "Program Phase"
+    update_interval: never
+    icon: mdi:progress-clock
     web_server:
       sorting_group_id: group_sensors
 
@@ -333,6 +378,7 @@ text_sensor:
     reset_reason:
       id: reset_reason
       name: "Reset Reason"
+      entity_category: diagnostic
       web_server:
         sorting_group_id: group_sensors
 
@@ -367,6 +413,7 @@ number:
   - platform: template
     id: temp_sensor_offset
     name: "Temperature Sensor Offset"
+    entity_category: config
     unit_of_measurement: "°C"
     min_value: -10.0
     max_value: 20.0
@@ -380,6 +427,7 @@ number:
   - platform: template
     id: cc_kp
     name: "PID Kp"
+    entity_category: config
     unit_of_measurement: ""
     min_value: 0.1
     max_value: 200.0
@@ -393,6 +441,7 @@ number:
   - platform: template
     id: cc_tn
     name: "PID Tn (Integral Time)"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 1.0
     max_value: 1000.0
@@ -406,6 +455,7 @@ number:
   - platform: template
     id: cc_tv
     name: "PID Tv (Derivative Time)"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 0.1
     max_value: 100.0
@@ -419,6 +469,7 @@ number:
   - platform: template
     id: cc_steam_kp
     name: "Steam Mode Kp Override"
+    entity_category: config
     unit_of_measurement: ""
     min_value: 0.1
     max_value: 500.0
@@ -432,6 +483,7 @@ number:
   - platform: template
     id: cc_integrator_max
     name: "PID Integrator Max"
+    entity_category: config
     unit_of_measurement: ""
     min_value: 10.0
     max_value: 500.0
@@ -445,6 +497,7 @@ number:
   - platform: template
     id: cc_d_alpha
     name: "PID D-term Filter Alpha"
+    entity_category: config
     unit_of_measurement: ""
     min_value: 0.0
     max_value: 1.0
@@ -458,6 +511,7 @@ number:
   - platform: template
     id: cc_out_min
     name: "PID Output Minimum"
+    entity_category: config
     unit_of_measurement: "%"
     min_value: 0.0
     max_value: 100.0
@@ -471,6 +525,7 @@ number:
   - platform: template
     id: cc_out_max
     name: "PID Output Maximum"
+    entity_category: config
     unit_of_measurement: "%"
     min_value: 0.0
     max_value: 100.0
@@ -484,6 +539,7 @@ number:
   - platform: template
     id: recovery_band
     name: "Recovery Band"
+    entity_category: config
     unit_of_measurement: "°C"
     min_value: 1.0
     max_value: 50.0
@@ -497,6 +553,7 @@ number:
   - platform: template
     id: coast_delta
     name: "Recovery Coast Delta"
+    entity_category: config
     unit_of_measurement: "°C"
     min_value: 1.0
     max_value: 50.0
@@ -510,6 +567,7 @@ number:
   - platform: template
     id: shot_coast_delta
     name: "Recovery Shot Coast Delta"
+    entity_category: config
     unit_of_measurement: "°C"
     min_value: 1.0
     max_value: 50.0
@@ -523,6 +581,7 @@ number:
   - platform: template
     id: cc_burst_window_ms
     name: "PID Burst Window Duration"
+    entity_category: config
     unit_of_measurement: "ms"
     min_value: 250
     max_value: 10000
@@ -536,6 +595,7 @@ number:
   - platform: template
     id: preinfuse_on_time
     name: "Pressurized Pre-infusion Pump Time"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 0
     max_value: 15
@@ -549,6 +609,7 @@ number:
   - platform: template
     id: preinfuse_pause_time
     name: "Pressurized Pre-infusion Pause Time"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 0
     max_value: 15
@@ -562,6 +623,7 @@ number:
   - platform: template
     id: brew_run_time
     name: "Brew Time (pressurized)"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 15
     max_value: 60
@@ -575,6 +637,7 @@ number:
   - platform: template
     id: soft_preinfuse_time
     name: "Soft Pre-infusion Time"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 1.0
     max_value: 15.0
@@ -588,6 +651,7 @@ number:
   - platform: template
     id: soft_brew_run_time
     name: "Brew Time (soft)"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 15.0
     max_value: 60.0
@@ -601,6 +665,7 @@ number:
   - platform: template
     id: straight_brew_run_time
     name: "Brew Time (straight)"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 15
     max_value: 60
@@ -614,6 +679,7 @@ number:
   - platform: template
     id: steam_timer_minutes
     name: "Steam Mode Sleep Timer"
+    entity_category: config
     unit_of_measurement: "min"
     min_value: 1
     max_value: 30
@@ -627,6 +693,7 @@ number:
   - platform: template
     id: idle_timer_minutes
     name: "Idle Heater Sleep Timer"
+    entity_category: config
     unit_of_measurement: "min"
     min_value: 5
     max_value: 120
@@ -640,6 +707,7 @@ number:
   - platform: template
     id: result_display_time
     name: "Result Display Time"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 1
     max_value: 30
@@ -653,6 +721,7 @@ number:
   - platform: template
     id: backflush_fill_time
     name: "Backflush Fill Time"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 3
     max_value: 10
@@ -666,6 +735,7 @@ number:
   - platform: template
     id: backflush_flush_time
     name: "Backflush Flush Time"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 5
     max_value: 20
@@ -679,6 +749,7 @@ number:
   - platform: template
     id: backflush_cycles
     name: "Backflush Cycles"
+    entity_category: config
     unit_of_measurement: "cycles"
     min_value: 1
     max_value: 20
@@ -693,6 +764,7 @@ number:
   - platform: template
     id: purge_duration
     name: "Purge Duration"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 1
     max_value: 60
@@ -702,6 +774,39 @@ number:
     initial_value: 3.0
     web_server:
       sorting_group_id: group_clean_settings
+
+# Inert: choosing never starts anything. Start Pause starts it; the brew and purge
+# scripts set it when a Program starts at the machine.
+select:
+  - platform: template
+    id: program_select
+    name: "Program"
+    icon: mdi:coffee-maker
+    optimistic: true
+    options:
+      - "${program_soft}"
+      - "${program_pressurized}"
+      - "${program_straight}"
+      - "${program_purge}"
+      - "${program_steam}"
+    initial_option: "${program_straight}"
+    # While a Program runs, the select shows that Program: a change from outside is undone.
+    on_value:
+      - lambda: |-
+          const char *running = nullptr;
+          if (id(brewing_active) && !id(continuous_brew_active)) {
+            running = id(last_brew_type) == 1 ? "${program_pressurized}"
+                    : id(last_brew_type) == 2 ? "${program_soft}" : "${program_straight}";
+          } else if (id(cleaning_mode) == 2) {
+            running = "${program_purge}";
+          } else if (id(steam_mode_active)) {
+            running = "${program_steam}";
+          }
+          if (running != nullptr && x != running) {
+            id(program_select).make_call().set_option(running).perform();
+          }
+    web_server:
+      sorting_group_id: group_brew
 
 output:
   - platform: gpio
@@ -725,7 +830,7 @@ switch:
 
   - platform: template
     id: heater_enable
-    name: "Heating Element"
+    name: "Power State"
     icon: mdi:radiator
     optimistic: false
     web_server:
@@ -768,6 +873,7 @@ switch:
 
   - platform: template
     name: "Pump SSR Override"
+    entity_category: config
     id: pump_override
     icon: mdi:pump
     optimistic: false
@@ -787,6 +893,7 @@ switch:
 
   - platform: template
     name: "3-Way Valve Override"
+    entity_category: config
     id: valve_override
     icon: mdi:pipe-valve
     optimistic: false
@@ -807,6 +914,7 @@ switch:
   - platform: template
     id: idle_timer_enable
     name: "Idle Timer Enable"
+    entity_category: config
     icon: mdi:timer-off
     optimistic: true
     restore_mode: RESTORE_DEFAULT_ON
@@ -816,6 +924,7 @@ switch:
   - platform: template
     id: steam_timer_enable
     name: "Steam Timer Enable"
+    entity_category: config
     icon: mdi:timer-off
     optimistic: true
     restore_mode: RESTORE_DEFAULT_ON
@@ -825,6 +934,7 @@ switch:
   - platform: template
     id: pid_debug_enable
     name: "PID Debug Logging"
+    entity_category: config
     icon: mdi:bug
     optimistic: true
     restore_mode: RESTORE_DEFAULT_OFF
@@ -834,6 +944,7 @@ switch:
   - platform: template
     id: sensor_logging_enable
     name: "Sensor Logging"
+    entity_category: config
     icon: mdi:gauge
     optimistic: true
     restore_mode: RESTORE_DEFAULT_OFF
@@ -843,6 +954,7 @@ switch:
   - platform: template
     id: pump_relay_enable
     name: "Pump Relay Enable"
+    entity_category: config
     icon: mdi:pump
     optimistic: true
     restore_mode: RESTORE_DEFAULT_ON
@@ -858,6 +970,7 @@ switch:
   - platform: template
     id: valve_relay_enable
     name: "3-Way Valve Relay Enable"
+    entity_category: config
     icon: mdi:pipe-valve
     optimistic: true
     restore_mode: RESTORE_DEFAULT_ON
@@ -886,87 +999,113 @@ button:
           else:
             - if:
                 condition:
-                  lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+                  lambda: 'return ${nothing_running};'
                 then:
                   - script.execute: enter_steam_mode
 
   - platform: template
     name: "Start Pressurized Pre-infusion Brew"
+    internal: true  # Program + Start Pause replace it for outside systems
     icon: mdi:coffee
     web_server:
       sorting_group_id: group_brew
     on_press:
       - if:
           condition:
-            lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+            lambda: 'return ${nothing_running};'
           then:
             - script.execute: brew_preinfusion
 
   - platform: template
     name: "Start Soft Pre-infusion Brew"
+    internal: true  # Program + Start Pause replace it for outside systems
     icon: mdi:coffee-outline
     web_server:
       sorting_group_id: group_brew
     on_press:
       - if:
           condition:
-            lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+            lambda: 'return ${nothing_running};'
           then:
             - script.execute: brew_soft_preinfusion
 
   - platform: template
     name: "Start Straight Brew"
+    internal: true  # Program + Start Pause replace it for outside systems
     icon: mdi:coffee-to-go
     web_server:
       sorting_group_id: group_brew
     on_press:
       - if:
           condition:
-            lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+            lambda: 'return ${nothing_running};'
           then:
             - script.execute: brew_straight
 
   - platform: template
     name: "Start Continuous Brew"
+    device_id: service_device
     icon: mdi:coffee-maker
     web_server:
       sorting_group_id: group_brew
     on_press:
       - if:
           condition:
-            lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+            lambda: 'return ${nothing_running};'
           then:
             - script.execute: brew_continuous
 
   - platform: template
-    name: "Abort"
+    name: "Stop"
     icon: mdi:stop
     web_server:
       sorting_group_id: group_brew
     on_press:
-      - script.execute: brew_abort
+      # Abort first: a Purge or Backflush can run inside Steam Mode. Then leave Steam Mode.
+      - if:
+          condition:
+            lambda: 'return !${nothing_running};'
+          then:
+            - script.execute: brew_abort
+      - if:
+          condition:
+            lambda: 'return id(steam_mode_active);'
+          then:
+            - script.execute: exit_steam_mode
+
+  # Starts the selected Program like the physical switch does. A Program
+  # already running or an unknown Program value is refused with a reason.
+  - platform: template
+    name: "Start Pause"
+    icon: mdi:play-pause
+    web_server:
+      sorting_group_id: group_brew
+    on_press:
+      - script.execute: start_selected_program
 
   - platform: template
     name: "Start Backflush"
+    device_id: service_device
     icon: mdi:water-sync
     web_server:
       sorting_group_id: group_clean
     on_press:
       - if:
           condition:
-            lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+            lambda: 'return ${nothing_running};'
           then:
             - script.execute: clean_backflush
 
   - platform: template
     name: "Start Purge"
+    internal: true  # Program + Start Pause replace it for outside systems
     icon: mdi:water-plus
     web_server:
       sorting_group_id: group_clean
     on_press:
       - if:
           condition:
-            lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+            lambda: 'return ${nothing_running};'
           then:
             - script.execute: clean_purge
 
@@ -994,6 +1133,30 @@ button:
           id(steam_timer_start_ms) = millis();
 
 sensor:
+  # Elapsed / planned time of the running Program, for Casora's progress ring.
+  # Only publish_program_progress writes it (with Coffee Counter).
+  - platform: template
+    id: program_progress
+    name: "Program Progress"
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
+    icon: mdi:progress-clock
+    web_server:
+      sorting_group_id: group_sensors
+
+  # Finished Brew modes (not Purge, Continuous Brew or an aborted shot). Casora shows it as "Kaffee".
+  - platform: template
+    id: coffee_counter
+    name: "Coffee Counter"
+    accuracy_decimals: 0
+    state_class: total_increasing
+    update_interval: never
+    icon: mdi:coffee
+    web_server:
+      sorting_group_id: group_sensors
+
   - platform: tsic
     id: brew_boiler_temp
     name: "Boiler Temperature"
@@ -1036,12 +1199,14 @@ sensor:
 
   - platform: wifi_signal
     name: "WiFi RSSI"
+    entity_category: diagnostic
     update_interval: 60s
     web_server:
       sorting_group_id: group_diag
 
   - platform: uptime
     name: "Controller Uptime"
+    entity_category: diagnostic
     update_interval: 60s
     web_server:
       sorting_group_id: group_diag
@@ -1067,6 +1232,7 @@ binary_sensor:
   - platform: gpio
     id: soft_brew_switch
     name: "Soft Pre-Infusion Input (GPIO39)"
+    entity_category: diagnostic
     web_server:
       sorting_group_id: group_sensors
     pin:
@@ -1080,13 +1246,14 @@ binary_sensor:
     on_press:
       - if:
           condition:
-            lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+            lambda: 'return ${nothing_running};'
           then:
             - script.execute: brew_soft_preinfusion
 
   - platform: gpio
     id: brew_switch
     name: "Pre-Infusion Input (GPIO34)"
+    entity_category: diagnostic
     web_server:
       sorting_group_id: group_sensors
     pin:
@@ -1100,13 +1267,14 @@ binary_sensor:
     on_press:
       - if:
           condition:
-            lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+            lambda: 'return ${nothing_running};'
           then:
             - script.execute: brew_preinfusion
 
   - platform: gpio
     id: straight_brew_switch
     name: "Straight Brew Input (GPIO36)"
+    entity_category: diagnostic
     web_server:
       sorting_group_id: group_sensors
     pin:
@@ -1120,13 +1288,14 @@ binary_sensor:
     on_press:
       - if:
           condition:
-            lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+            lambda: 'return ${nothing_running};'
           then:
             - script.execute: brew_straight
 
   - platform: gpio
     id: steam_switch
     name: "Steam Input (GPIO35)"
+    entity_category: diagnostic
     web_server:
       sorting_group_id: group_sensors
     pin:
@@ -1360,6 +1529,7 @@ interval:
   # Timer handling (preserved from original)
   - interval: 1s
     then:
+      - script.execute: publish_operation_state
       - lambda: |-
           const uint32_t now = millis();
 
@@ -1398,8 +1568,7 @@ interval:
 
           if (id(cleaning_complete_until) > 0 && now >= id(cleaning_complete_until)) {
             id(cleaning_complete_until) = 0;
-            if (!id(steam_mode_active) && !id(brewing_active) &&
-                !id(continuous_brew_active) && id(cleaning_mode) == 0) {
+            if (!id(steam_mode_active) && ${nothing_running}) {
               if (!id(pump_relay_enable)->state && !id(valve_relay_enable)->state) {
                 id(publish_status)->execute(id(heater_allowed) ? "I0" : "IH", id(heater_allowed) ? "PID only" : "Heater disabled");
               } else {
@@ -1418,6 +1587,141 @@ script:
       - lambda: |-
           id(machine_status_code).publish_state(code);
           id(machine_status_text).publish_state(text);
+      - script.execute: publish_operation_state
+
+  # The one mapping table from Status Code to (Operation State, Program Phase), in
+  # Home Connect's words. A row marked STATE or PHASE gives the value for a
+  # Ready boiler; when the boiler is not Ready, the state is "heating" or the phase "heatingup".
+  # Runs on every status and once a second, because Ready changes without a new code.
+  - id: publish_operation_state
+    mode: single
+    then:
+      - lambda: |-
+          if (!id(machine_status_code).has_state()) return;
+          enum ReadyChanges { NONE, STATE, PHASE };
+          struct Row { const char *code; const char *state; const char *phase; ReadyChanges ready_changes; };
+          static const Row TABLE[] = {
+              {"IH", "inactive", "", NONE}, {"IP", "inactive", "", NONE}, {"MF", "ready", "", STATE},
+              {"I0", "ready", "", STATE},
+              {"MC", "heating", "", NONE},
+              {"MT", "run", "steaming", PHASE},
+              {"PW", "run", "prebrewing", NONE}, {"PB", "run", "prebrewing", NONE}, {"PR", "run", "brewing", NONE},
+              {"SW", "run", "prebrewing", NONE}, {"SR", "run", "brewing", NONE},
+              {"RR", "run", "brewing", NONE},
+              {"CR", "run", "brewing", NONE},
+              {"KO", "run", "rinsing", NONE}, {"KR", "run", "rinsing", NONE}, {"KP", "run", "rinsing", NONE},
+              {"PF", "finished", "", NONE}, {"SF", "finished", "", NONE}, {"RF", "finished", "", NONE},
+              {"CF", "finished", "", NONE}, {"KF", "finished", "", NONE},
+              {"PS", "aborting", "", NONE}, {"SS", "aborting", "", NONE}, {"RS", "aborting", "", NONE},
+              {"CS", "aborting", "", NONE}, {"KS", "aborting", "", NONE},
+              {"XE", "error", "", NONE}, {"XT", "error", "", NONE},
+          };
+          const std::string &code = id(machine_status_code).state;
+          const float target = id(steam_mode_active) ? id(steam_set_temp)->state : id(brew_set_temp)->state;
+          const bool ready = id(brew_boiler_temp).has_state() && !isnan(id(brew_boiler_temp).state) &&
+                             fabsf(id(brew_boiler_temp).state - target) <= ${ready_band};
+          const char *state = "error";
+          const char *phase = "";
+          bool known = false;
+          for (const Row &row : TABLE) {
+            if (code != row.code) continue;
+            known = true;
+            state = row.state;
+            phase = row.phase;
+            if (!ready && row.ready_changes == STATE) state = "heating";
+            if (!ready && row.ready_changes == PHASE) phase = "heatingup";
+            break;
+          }
+          if (!id(operation_state).has_state() || id(operation_state).state != state) {
+            id(operation_state).publish_state(state);
+            if (!known) ESP_LOGW("operation_state", "Unknown Status Code %s, Operation State error", code.c_str());
+          }
+          if (!id(program_phase).has_state() || id(program_phase).state != phase) {
+            id(program_phase).publish_state(phase);
+          }
+
+          id(publish_program_progress)->execute();
+
+  # Program Progress and Coffee Counter, from the Operation State just published.
+  - id: publish_program_progress
+    mode: single
+    then:
+      - lambda: |-
+          const std::string &state = id(operation_state).state;
+          // Program Progress: the display's own planned time (total_duration_ms, set when a
+          // Brew mode starts) or the Purge step. 100 at finished, 0 when nothing runs or
+          // when the running Program has no planned time (Continuous Brew, Backflush),
+          // none (NaN) in Steam.
+          const uint32_t now = millis();
+          float progress = 0.0f;
+          if (id(steam_mode_active)) {
+            progress = NAN;
+          } else if (state == "finished") {
+            progress = 100.0f;
+          } else if (state == "run") {
+            uint32_t elapsed = 0, planned = 0;
+            if (id(brewing_active) && id(total_duration_ms) > 0) {
+              elapsed = now - id(total_start_ms);
+              planned = id(total_duration_ms);
+            } else if (id(cleaning_mode) == 2 && id(cleaning_step_duration_ms) > 0) {
+              elapsed = now - id(cleaning_step_start_ms);
+              planned = id(cleaning_step_duration_ms);
+            }
+            if (planned > 0) progress = fminf(100.0f, roundf(100.0f * elapsed / planned));
+          }
+          const bool progress_changed = !id(program_progress).has_state() ||
+              (isnan(progress) != isnan(id(program_progress).state)) ||
+              (!isnan(progress) && progress != id(program_progress).state);
+          if (progress_changed) id(program_progress).publish_state(progress);
+
+          if (!id(coffee_counter).has_state() || id(coffee_counter).state != id(coffee_count)) {
+            id(coffee_counter).publish_state(id(coffee_count));
+          }
+
+  # Start Pause: the selected Program starts through its existing start script,
+  # under the physical switch's rule (nothing else is running).
+  - id: start_selected_program
+    mode: single
+    then:
+      - if:
+          condition:
+            lambda: 'return !${nothing_running};'
+          then:
+            - script.execute:
+                id: refuse_start
+                reason: "Program running"
+          else:
+            - lambda: |-
+                const std::string program(id(program_select).current_option());
+                if (program == "${program_soft}") id(brew_soft_preinfusion)->execute();
+                else if (program == "${program_pressurized}") id(brew_preinfusion)->execute();
+                else if (program == "${program_straight}") id(brew_straight)->execute();
+                else if (program == "${program_purge}") id(clean_purge)->execute();
+                else if (program == "${program_steam}") {
+                  if (id(steam_mode_active)) id(refuse_start)->execute("Program running");
+                  else id(enter_steam_mode)->execute();
+                }
+                else id(refuse_start)->execute("unknown Program");
+
+  # A refused start: Status text for the result display time and a WARN log.
+  # Status Code and Operation State stay as they are.
+  - id: refuse_start
+    mode: restart
+    parameters:
+      reason: string
+    then:
+      - lambda: |-
+          const std::string text = "Start refused: " + reason;
+          ESP_LOGW("start", "%s", text.c_str());
+          if (id(machine_status_text).state.rfind("Start refused: ", 0) != 0) {
+            id(refused_prev_text) = id(machine_status_text).state;
+          }
+          id(machine_status_text).publish_state(text);
+      - delay: !lambda 'return static_cast<uint32_t>(id(result_display_time)->state * 1000.0f);'
+      - lambda: |-
+          if (id(machine_status_text).state.rfind("Start refused: ", 0) == 0) {
+            id(machine_status_text).publish_state(id(refused_prev_text));
+          }
 
   # Status for a boiler temperature that blocks the heater.
   - id: publish_temp_fault
@@ -1525,6 +1829,7 @@ script:
           id(phase_start_ms) = now;
           id(current_phase) = id(steam_mode_active) ? 5 : 0;
           if (id(brew_cycle_success)) {
+            id(coffee_count)++;
             const uint32_t display_ms = static_cast<uint32_t>(id(result_display_time)->state * 1000.0f);
             id(brew_finish_display_until) = now + display_ms;
             if (id(last_brew_type) == 1) {
@@ -1627,8 +1932,7 @@ script:
                     break;
                 }
 
-                id(machine_status_code).publish_state(stop_code);
-                id(machine_status_text).publish_state(stop_text);
+                id(publish_status)->execute(stop_code, stop_text);
             - script.execute: pump_output_off_guard
             - delay: 1s
             - script.execute: brew_finish
@@ -1640,6 +1944,7 @@ script:
       - lambda: |-
           id(brewing_active) = true;
           id(last_brew_type) = 1;
+          id(program_select).make_call().set_option("${program_pressurized}").perform();
           id(continuous_brew_active) = false;
           id(steam_mode_active) = false;
           id(brew_cycle_success) = true;
@@ -1707,6 +2012,7 @@ script:
           id(continuous_brew_active) = false;
           id(steam_mode_active) = false;
           id(last_brew_type) = 2;
+          id(program_select).make_call().set_option("${program_soft}").perform();
           id(brew_cycle_success) = true;
           id(brew_finish_display_until) = 0;
           const uint32_t now = millis();
@@ -1743,6 +2049,7 @@ script:
           id(brewing_active) = true;
           id(continuous_brew_active) = false;
           id(last_brew_type) = 3;
+          id(program_select).make_call().set_option("${program_straight}").perform();
           id(steam_mode_active) = false;
           id(brew_cycle_success) = true;
           id(brew_finish_display_until) = 0;
@@ -1805,6 +2112,7 @@ script:
             - script.execute: cleaning_cancel
       - lambda: |-
           id(steam_mode_active) = true;
+          id(program_select).make_call().set_option("${program_steam}").perform();
           id(brewing_active) = false;
           id(continuous_brew_active) = false;
           id(current_phase) = 5;
@@ -1846,7 +2154,7 @@ script:
             # while the heater is not allowed.
             - if:
                 condition:
-                  lambda: 'return id(heater_allowed) && !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+                  lambda: 'return id(heater_allowed) && ${nothing_running};'
                 then:
                   - script.execute:
                       id: publish_status
@@ -1932,6 +2240,7 @@ script:
       - lambda: |-
           id(cleaning_mode) = 2;
           id(last_cleaning_mode) = 2;
+          id(program_select).make_call().set_option("${program_purge}").perform();
           id(cleaning_complete_until) = 0;
           id(cleaning_cycle_index) = 1;
           id(cleaning_cycles_total) = 1;
