@@ -1627,8 +1627,7 @@ script:
                     break;
                 }
 
-                id(machine_status_code).publish_state(stop_code);
-                id(machine_status_text).publish_state(stop_text);
+                id(publish_status)->execute(stop_code, stop_text);
             - script.execute: pump_output_off_guard
             - delay: 1s
             - script.execute: brew_finish
