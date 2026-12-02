@@ -40,6 +40,14 @@ _Avoid_: lag, hiccup
 One of the three ways to pull a shot: Soft Pre-infusion, Pressurized Pre-infusion or Straight.
 _Avoid_: program, recipe, drink
 
+**Program**:
+Home Connect's word for something the machine can start on request from another system: one Brew mode, Purge or Steam Mode. Used only for the list other systems see.
+_Avoid_: recipe, drink
+
+**Program Phase**:
+The step a running Program is in, such as pre-brewing, brewing or steaming, in Home Connect's words.
+_Avoid_: stage, step
+
 **Ready**:
 The boiler is close enough to the active target to brew, or to steam in Steam Mode.
 _Avoid_: idle, at temperature
@@ -48,6 +56,14 @@ _Avoid_: idle, at temperature
 The boiler is outside the ready band, too cold or too hot, so the machine is not ready.
 _Avoid_: warming up, recovering
 
+**Standby**:
+The heater is off on purpose, but the controller, display and network stay on. Turning the machine off from another system means Standby.
+_Avoid_: off, power off, sleep
+
 **Operation State**:
-The short, fixed word that says what the whole machine is doing, made for other systems to read.
+The short, fixed word that says what the whole machine is doing, made for other systems to read. Its words are Home Connect's operation-state words, such as ready, run, finished or error.
 _Avoid_: status, status text, mode
+
+**Status Code**:
+The two-letter code that says exactly which step or fault the machine is in, for diagnosis by people who know the machine.
+_Avoid_: operation state, error code
