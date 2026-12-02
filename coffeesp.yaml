@@ -325,6 +325,7 @@ text_sensor:
   - platform: template
     id: machine_status_code
     name: "${friendly_name} Status Code"
+    entity_category: diagnostic
     update_interval: never
     icon: mdi:code-tags
     web_server:
@@ -354,6 +355,7 @@ text_sensor:
     reset_reason:
       id: reset_reason
       name: "Reset Reason"
+      entity_category: diagnostic
       web_server:
         sorting_group_id: group_sensors
 
@@ -388,6 +390,7 @@ number:
   - platform: template
     id: temp_sensor_offset
     name: "Temperature Sensor Offset"
+    entity_category: config
     unit_of_measurement: "°C"
     min_value: -10.0
     max_value: 20.0
@@ -401,6 +404,7 @@ number:
   - platform: template
     id: cc_kp
     name: "PID Kp"
+    entity_category: config
     unit_of_measurement: ""
     min_value: 0.1
     max_value: 200.0
@@ -414,6 +418,7 @@ number:
   - platform: template
     id: cc_tn
     name: "PID Tn (Integral Time)"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 1.0
     max_value: 1000.0
@@ -427,6 +432,7 @@ number:
   - platform: template
     id: cc_tv
     name: "PID Tv (Derivative Time)"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 0.1
     max_value: 100.0
@@ -440,6 +446,7 @@ number:
   - platform: template
     id: cc_steam_kp
     name: "Steam Mode Kp Override"
+    entity_category: config
     unit_of_measurement: ""
     min_value: 0.1
     max_value: 500.0
@@ -453,6 +460,7 @@ number:
   - platform: template
     id: cc_integrator_max
     name: "PID Integrator Max"
+    entity_category: config
     unit_of_measurement: ""
     min_value: 10.0
     max_value: 500.0
@@ -466,6 +474,7 @@ number:
   - platform: template
     id: cc_d_alpha
     name: "PID D-term Filter Alpha"
+    entity_category: config
     unit_of_measurement: ""
     min_value: 0.0
     max_value: 1.0
@@ -479,6 +488,7 @@ number:
   - platform: template
     id: cc_out_min
     name: "PID Output Minimum"
+    entity_category: config
     unit_of_measurement: "%"
     min_value: 0.0
     max_value: 100.0
@@ -492,6 +502,7 @@ number:
   - platform: template
     id: cc_out_max
     name: "PID Output Maximum"
+    entity_category: config
     unit_of_measurement: "%"
     min_value: 0.0
     max_value: 100.0
@@ -505,6 +516,7 @@ number:
   - platform: template
     id: recovery_band
     name: "Recovery Band"
+    entity_category: config
     unit_of_measurement: "°C"
     min_value: 1.0
     max_value: 50.0
@@ -518,6 +530,7 @@ number:
   - platform: template
     id: coast_delta
     name: "Recovery Coast Delta"
+    entity_category: config
     unit_of_measurement: "°C"
     min_value: 1.0
     max_value: 50.0
@@ -531,6 +544,7 @@ number:
   - platform: template
     id: shot_coast_delta
     name: "Recovery Shot Coast Delta"
+    entity_category: config
     unit_of_measurement: "°C"
     min_value: 1.0
     max_value: 50.0
@@ -544,6 +558,7 @@ number:
   - platform: template
     id: cc_burst_window_ms
     name: "PID Burst Window Duration"
+    entity_category: config
     unit_of_measurement: "ms"
     min_value: 250
     max_value: 10000
@@ -557,6 +572,7 @@ number:
   - platform: template
     id: preinfuse_on_time
     name: "Pressurized Pre-infusion Pump Time"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 0
     max_value: 15
@@ -570,6 +586,7 @@ number:
   - platform: template
     id: preinfuse_pause_time
     name: "Pressurized Pre-infusion Pause Time"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 0
     max_value: 15
@@ -583,6 +600,7 @@ number:
   - platform: template
     id: brew_run_time
     name: "Brew Time (pressurized)"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 15
     max_value: 60
@@ -596,6 +614,7 @@ number:
   - platform: template
     id: soft_preinfuse_time
     name: "Soft Pre-infusion Time"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 1.0
     max_value: 15.0
@@ -609,6 +628,7 @@ number:
   - platform: template
     id: soft_brew_run_time
     name: "Brew Time (soft)"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 15.0
     max_value: 60.0
@@ -622,6 +642,7 @@ number:
   - platform: template
     id: straight_brew_run_time
     name: "Brew Time (straight)"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 15
     max_value: 60
@@ -635,6 +656,7 @@ number:
   - platform: template
     id: steam_timer_minutes
     name: "Steam Mode Sleep Timer"
+    entity_category: config
     unit_of_measurement: "min"
     min_value: 1
     max_value: 30
@@ -648,6 +670,7 @@ number:
   - platform: template
     id: idle_timer_minutes
     name: "Idle Heater Sleep Timer"
+    entity_category: config
     unit_of_measurement: "min"
     min_value: 5
     max_value: 120
@@ -661,6 +684,7 @@ number:
   - platform: template
     id: result_display_time
     name: "Result Display Time"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 1
     max_value: 30
@@ -674,6 +698,7 @@ number:
   - platform: template
     id: backflush_fill_time
     name: "Backflush Fill Time"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 3
     max_value: 10
@@ -687,6 +712,7 @@ number:
   - platform: template
     id: backflush_flush_time
     name: "Backflush Flush Time"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 5
     max_value: 20
@@ -700,6 +726,7 @@ number:
   - platform: template
     id: backflush_cycles
     name: "Backflush Cycles"
+    entity_category: config
     unit_of_measurement: "cycles"
     min_value: 1
     max_value: 20
@@ -714,6 +741,7 @@ number:
   - platform: template
     id: purge_duration
     name: "Purge Duration"
+    entity_category: config
     unit_of_measurement: "s"
     min_value: 1
     max_value: 60
@@ -789,6 +817,7 @@ switch:
 
   - platform: template
     name: "Pump SSR Override"
+    entity_category: config
     id: pump_override
     icon: mdi:pump
     optimistic: false
@@ -808,6 +837,7 @@ switch:
 
   - platform: template
     name: "3-Way Valve Override"
+    entity_category: config
     id: valve_override
     icon: mdi:pipe-valve
     optimistic: false
@@ -828,6 +858,7 @@ switch:
   - platform: template
     id: idle_timer_enable
     name: "Idle Timer Enable"
+    entity_category: config
     icon: mdi:timer-off
     optimistic: true
     restore_mode: RESTORE_DEFAULT_ON
@@ -837,6 +868,7 @@ switch:
   - platform: template
     id: steam_timer_enable
     name: "Steam Timer Enable"
+    entity_category: config
     icon: mdi:timer-off
     optimistic: true
     restore_mode: RESTORE_DEFAULT_ON
@@ -846,6 +878,7 @@ switch:
   - platform: template
     id: pid_debug_enable
     name: "PID Debug Logging"
+    entity_category: config
     icon: mdi:bug
     optimistic: true
     restore_mode: RESTORE_DEFAULT_OFF
@@ -855,6 +888,7 @@ switch:
   - platform: template
     id: sensor_logging_enable
     name: "Sensor Logging"
+    entity_category: config
     icon: mdi:gauge
     optimistic: true
     restore_mode: RESTORE_DEFAULT_OFF
@@ -864,6 +898,7 @@ switch:
   - platform: template
     id: pump_relay_enable
     name: "Pump Relay Enable"
+    entity_category: config
     icon: mdi:pump
     optimistic: true
     restore_mode: RESTORE_DEFAULT_ON
@@ -879,6 +914,7 @@ switch:
   - platform: template
     id: valve_relay_enable
     name: "3-Way Valve Relay Enable"
+    entity_category: config
     icon: mdi:pipe-valve
     optimistic: true
     restore_mode: RESTORE_DEFAULT_ON
@@ -1057,12 +1093,14 @@ sensor:
 
   - platform: wifi_signal
     name: "WiFi RSSI"
+    entity_category: diagnostic
     update_interval: 60s
     web_server:
       sorting_group_id: group_diag
 
   - platform: uptime
     name: "Controller Uptime"
+    entity_category: diagnostic
     update_interval: 60s
     web_server:
       sorting_group_id: group_diag
@@ -1088,6 +1126,7 @@ binary_sensor:
   - platform: gpio
     id: soft_brew_switch
     name: "Soft Pre-Infusion Input (GPIO39)"
+    entity_category: diagnostic
     web_server:
       sorting_group_id: group_sensors
     pin:
@@ -1108,6 +1147,7 @@ binary_sensor:
   - platform: gpio
     id: brew_switch
     name: "Pre-Infusion Input (GPIO34)"
+    entity_category: diagnostic
     web_server:
       sorting_group_id: group_sensors
     pin:
@@ -1128,6 +1168,7 @@ binary_sensor:
   - platform: gpio
     id: straight_brew_switch
     name: "Straight Brew Input (GPIO36)"
+    entity_category: diagnostic
     web_server:
       sorting_group_id: group_sensors
     pin:
@@ -1148,6 +1189,7 @@ binary_sensor:
   - platform: gpio
     id: steam_switch
     name: "Steam Input (GPIO35)"
+    entity_category: diagnostic
     web_server:
       sorting_group_id: group_sensors
     pin:
