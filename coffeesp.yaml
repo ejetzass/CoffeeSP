@@ -26,6 +26,15 @@ substitutions:
   boiler_max_temp: "148.0"
   # The boiler is Ready (GLOSSARY.md) within this many °C of the active target, below or above.
   ready_band: "2.0"
+  # Nothing is running: no brew, no Continuous Brew, no Purge or Backflush. The physical
+  # switches and Start Pause start something only when this holds.
+  nothing_running: "(!id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0)"
+  # Program names: the Program select options and everything that sets or compares them.
+  program_soft: "Soft Pre-infusion"
+  program_pressurized: "Pressurized Pre-infusion"
+  program_straight: "Straight"
+  program_purge: "Purge"
+  program_steam: "Steam"
 
 esphome:
   name: ${device_name}
@@ -775,12 +784,27 @@ select:
     icon: mdi:coffee-maker
     optimistic: true
     options:
-      - "Soft Pre-infusion"
-      - "Pressurized Pre-infusion"
-      - "Straight"
-      - "Purge"
-      - "Steam"
-    initial_option: "Straight"
+      - "${program_soft}"
+      - "${program_pressurized}"
+      - "${program_straight}"
+      - "${program_purge}"
+      - "${program_steam}"
+    initial_option: "${program_straight}"
+    # While a Program runs, the select shows that Program: a change from outside is undone.
+    on_value:
+      - lambda: |-
+          const char *running = nullptr;
+          if (id(brewing_active) && !id(continuous_brew_active)) {
+            running = id(last_brew_type) == 1 ? "${program_pressurized}"
+                    : id(last_brew_type) == 2 ? "${program_soft}" : "${program_straight}";
+          } else if (id(cleaning_mode) == 2) {
+            running = "${program_purge}";
+          } else if (id(steam_mode_active)) {
+            running = "${program_steam}";
+          }
+          if (running != nullptr && x != running) {
+            id(program_select).make_call().set_option(running).perform();
+          }
     web_server:
       sorting_group_id: group_brew
 
@@ -975,7 +999,7 @@ button:
           else:
             - if:
                 condition:
-                  lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+                  lambda: 'return ${nothing_running};'
                 then:
                   - script.execute: enter_steam_mode
 
@@ -988,7 +1012,7 @@ button:
     on_press:
       - if:
           condition:
-            lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+            lambda: 'return ${nothing_running};'
           then:
             - script.execute: brew_preinfusion
 
@@ -1001,7 +1025,7 @@ button:
     on_press:
       - if:
           condition:
-            lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+            lambda: 'return ${nothing_running};'
           then:
             - script.execute: brew_soft_preinfusion
 
@@ -1014,7 +1038,7 @@ button:
     on_press:
       - if:
           condition:
-            lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+            lambda: 'return ${nothing_running};'
           then:
             - script.execute: brew_straight
 
@@ -1027,7 +1051,7 @@ button:
     on_press:
       - if:
           condition:
-            lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+            lambda: 'return ${nothing_running};'
           then:
             - script.execute: brew_continuous
 
@@ -1037,13 +1061,17 @@ button:
     web_server:
       sorting_group_id: group_brew
     on_press:
+      # Abort first: a Purge or Backflush can run inside Steam Mode. Then leave Steam Mode.
+      - if:
+          condition:
+            lambda: 'return !${nothing_running};'
+          then:
+            - script.execute: brew_abort
       - if:
           condition:
             lambda: 'return id(steam_mode_active);'
           then:
             - script.execute: exit_steam_mode
-          else:
-            - script.execute: brew_abort
 
   # Starts the selected Program like the physical switch does. A Program
   # already running or an unknown Program value is refused with a reason.
@@ -1064,7 +1092,7 @@ button:
     on_press:
       - if:
           condition:
-            lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+            lambda: 'return ${nothing_running};'
           then:
             - script.execute: clean_backflush
 
@@ -1077,7 +1105,7 @@ button:
     on_press:
       - if:
           condition:
-            lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+            lambda: 'return ${nothing_running};'
           then:
             - script.execute: clean_purge
 
@@ -1106,7 +1134,7 @@ button:
 
 sensor:
   # Elapsed / planned time of the running Program, for Casora's progress ring.
-  # Only publish_operation_state writes it.
+  # Only publish_program_progress writes it (with Coffee Counter).
   - platform: template
     id: program_progress
     name: "Program Progress"
@@ -1218,7 +1246,7 @@ binary_sensor:
     on_press:
       - if:
           condition:
-            lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+            lambda: 'return ${nothing_running};'
           then:
             - script.execute: brew_soft_preinfusion
 
@@ -1239,7 +1267,7 @@ binary_sensor:
     on_press:
       - if:
           condition:
-            lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+            lambda: 'return ${nothing_running};'
           then:
             - script.execute: brew_preinfusion
 
@@ -1260,7 +1288,7 @@ binary_sensor:
     on_press:
       - if:
           condition:
-            lambda: 'return !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+            lambda: 'return ${nothing_running};'
           then:
             - script.execute: brew_straight
 
@@ -1540,8 +1568,7 @@ interval:
 
           if (id(cleaning_complete_until) > 0 && now >= id(cleaning_complete_until)) {
             id(cleaning_complete_until) = 0;
-            if (!id(steam_mode_active) && !id(brewing_active) &&
-                !id(continuous_brew_active) && id(cleaning_mode) == 0) {
+            if (!id(steam_mode_active) && ${nothing_running}) {
               if (!id(pump_relay_enable)->state && !id(valve_relay_enable)->state) {
                 id(publish_status)->execute(id(heater_allowed) ? "I0" : "IH", id(heater_allowed) ? "PID only" : "Heater disabled");
               } else {
@@ -1563,29 +1590,31 @@ script:
       - script.execute: publish_operation_state
 
   # The one mapping table from Status Code to (Operation State, Program Phase), in
-  # Home Connect's words. "@band" and "@steam" depend on whether the boiler is Ready.
+  # Home Connect's words. A row marked STATE or PHASE gives the value for a
+  # Ready boiler; when the boiler is not Ready, the state is "heating" or the phase "heatingup".
   # Runs on every status and once a second, because Ready changes without a new code.
   - id: publish_operation_state
     mode: single
     then:
       - lambda: |-
           if (!id(machine_status_code).has_state()) return;
-          struct Row { const char *code; const char *state; const char *phase; };
+          enum ReadyChanges { NONE, STATE, PHASE };
+          struct Row { const char *code; const char *state; const char *phase; ReadyChanges ready_changes; };
           static const Row TABLE[] = {
-              {"IH", "inactive", ""}, {"IP", "inactive", ""}, {"MF", "inactive", ""},
-              {"I0", "@band", ""},
-              {"MC", "heating", ""},
-              {"MT", "run", "@steam"},
-              {"PW", "run", "prebrewing"}, {"PB", "run", "prebrewing"}, {"PR", "run", "brewing"},
-              {"SW", "run", "prebrewing"}, {"SR", "run", "brewing"},
-              {"RR", "run", "brewing"},
-              {"CR", "run", "brewing"},
-              {"KO", "run", "rinsing"}, {"KR", "run", "rinsing"}, {"KP", "run", "rinsing"},
-              {"PF", "finished", ""}, {"SF", "finished", ""}, {"RF", "finished", ""},
-              {"CF", "finished", ""}, {"KF", "finished", ""},
-              {"PS", "aborting", ""}, {"SS", "aborting", ""}, {"RS", "aborting", ""},
-              {"CS", "aborting", ""}, {"KS", "aborting", ""},
-              {"XE", "error", ""}, {"XT", "error", ""},
+              {"IH", "inactive", "", NONE}, {"IP", "inactive", "", NONE}, {"MF", "ready", "", STATE},
+              {"I0", "ready", "", STATE},
+              {"MC", "heating", "", NONE},
+              {"MT", "run", "steaming", PHASE},
+              {"PW", "run", "prebrewing", NONE}, {"PB", "run", "prebrewing", NONE}, {"PR", "run", "brewing", NONE},
+              {"SW", "run", "prebrewing", NONE}, {"SR", "run", "brewing", NONE},
+              {"RR", "run", "brewing", NONE},
+              {"CR", "run", "brewing", NONE},
+              {"KO", "run", "rinsing", NONE}, {"KR", "run", "rinsing", NONE}, {"KP", "run", "rinsing", NONE},
+              {"PF", "finished", "", NONE}, {"SF", "finished", "", NONE}, {"RF", "finished", "", NONE},
+              {"CF", "finished", "", NONE}, {"KF", "finished", "", NONE},
+              {"PS", "aborting", "", NONE}, {"SS", "aborting", "", NONE}, {"RS", "aborting", "", NONE},
+              {"CS", "aborting", "", NONE}, {"KS", "aborting", "", NONE},
+              {"XE", "error", "", NONE}, {"XT", "error", "", NONE},
           };
           const std::string &code = id(machine_status_code).state;
           const float target = id(steam_mode_active) ? id(steam_set_temp)->state : id(brew_set_temp)->state;
@@ -1599,10 +1628,10 @@ script:
             known = true;
             state = row.state;
             phase = row.phase;
+            if (!ready && row.ready_changes == STATE) state = "heating";
+            if (!ready && row.ready_changes == PHASE) phase = "heatingup";
             break;
           }
-          if (!strcmp(state, "@band")) state = ready ? "ready" : "heating";
-          if (!strcmp(phase, "@steam")) phase = ready ? "steaming" : "heatingup";
           if (!id(operation_state).has_state() || id(operation_state).state != state) {
             id(operation_state).publish_state(state);
             if (!known) ESP_LOGW("operation_state", "Unknown Status Code %s, Operation State error", code.c_str());
@@ -1611,16 +1640,25 @@ script:
             id(program_phase).publish_state(phase);
           }
 
+          id(publish_program_progress)->execute();
+
+  # Program Progress and Coffee Counter, from the Operation State just published.
+  - id: publish_program_progress
+    mode: single
+    then:
+      - lambda: |-
+          const std::string &state = id(operation_state).state;
           // Program Progress: the display's own planned time (total_duration_ms, set when a
-          // Brew mode starts) or the Purge step. 100 at finished, 0 when nothing runs,
-          // none (NaN) in Steam and when a running Program has no planned time.
+          // Brew mode starts) or the Purge step. 100 at finished, 0 when nothing runs or
+          // when the running Program has no planned time (Continuous Brew, Backflush),
+          // none (NaN) in Steam.
           const uint32_t now = millis();
           float progress = 0.0f;
           if (id(steam_mode_active)) {
             progress = NAN;
-          } else if (!strcmp(state, "finished")) {
+          } else if (state == "finished") {
             progress = 100.0f;
-          } else if (!strcmp(state, "run")) {
+          } else if (state == "run") {
             uint32_t elapsed = 0, planned = 0;
             if (id(brewing_active) && id(total_duration_ms) > 0) {
               elapsed = now - id(total_start_ms);
@@ -1647,7 +1685,7 @@ script:
     then:
       - if:
           condition:
-            lambda: 'return id(brewing_active) || id(continuous_brew_active) || id(cleaning_mode) != 0;'
+            lambda: 'return !${nothing_running};'
           then:
             - script.execute:
                 id: refuse_start
@@ -1655,11 +1693,11 @@ script:
           else:
             - lambda: |-
                 const std::string program(id(program_select).current_option());
-                if (program == "Soft Pre-infusion") id(brew_soft_preinfusion)->execute();
-                else if (program == "Pressurized Pre-infusion") id(brew_preinfusion)->execute();
-                else if (program == "Straight") id(brew_straight)->execute();
-                else if (program == "Purge") id(clean_purge)->execute();
-                else if (program == "Steam") {
+                if (program == "${program_soft}") id(brew_soft_preinfusion)->execute();
+                else if (program == "${program_pressurized}") id(brew_preinfusion)->execute();
+                else if (program == "${program_straight}") id(brew_straight)->execute();
+                else if (program == "${program_purge}") id(clean_purge)->execute();
+                else if (program == "${program_steam}") {
                   if (id(steam_mode_active)) id(refuse_start)->execute("Program running");
                   else id(enter_steam_mode)->execute();
                 }
@@ -1906,7 +1944,7 @@ script:
       - lambda: |-
           id(brewing_active) = true;
           id(last_brew_type) = 1;
-          id(program_select).make_call().set_option("Pressurized Pre-infusion").perform();
+          id(program_select).make_call().set_option("${program_pressurized}").perform();
           id(continuous_brew_active) = false;
           id(steam_mode_active) = false;
           id(brew_cycle_success) = true;
@@ -1974,7 +2012,7 @@ script:
           id(continuous_brew_active) = false;
           id(steam_mode_active) = false;
           id(last_brew_type) = 2;
-          id(program_select).make_call().set_option("Soft Pre-infusion").perform();
+          id(program_select).make_call().set_option("${program_soft}").perform();
           id(brew_cycle_success) = true;
           id(brew_finish_display_until) = 0;
           const uint32_t now = millis();
@@ -2011,7 +2049,7 @@ script:
           id(brewing_active) = true;
           id(continuous_brew_active) = false;
           id(last_brew_type) = 3;
-          id(program_select).make_call().set_option("Straight").perform();
+          id(program_select).make_call().set_option("${program_straight}").perform();
           id(steam_mode_active) = false;
           id(brew_cycle_success) = true;
           id(brew_finish_display_until) = 0;
@@ -2074,7 +2112,7 @@ script:
             - script.execute: cleaning_cancel
       - lambda: |-
           id(steam_mode_active) = true;
-          id(program_select).make_call().set_option("Steam").perform();
+          id(program_select).make_call().set_option("${program_steam}").perform();
           id(brewing_active) = false;
           id(continuous_brew_active) = false;
           id(current_phase) = 5;
@@ -2116,7 +2154,7 @@ script:
             # while the heater is not allowed.
             - if:
                 condition:
-                  lambda: 'return id(heater_allowed) && !id(brewing_active) && !id(continuous_brew_active) && id(cleaning_mode) == 0;'
+                  lambda: 'return id(heater_allowed) && ${nothing_running};'
                 then:
                   - script.execute:
                       id: publish_status
@@ -2202,7 +2240,7 @@ script:
       - lambda: |-
           id(cleaning_mode) = 2;
           id(last_cleaning_mode) = 2;
-          id(program_select).make_call().set_option("Purge").perform();
+          id(program_select).make_call().set_option("${program_purge}").perform();
           id(cleaning_complete_until) = 0;
           id(cleaning_cycle_index) = 1;
           id(cleaning_cycles_total) = 1;
