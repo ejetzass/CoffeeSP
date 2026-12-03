@@ -859,6 +859,7 @@ switch:
             - script.execute: publish_temp_fault
     turn_off_action:
       - lambda: 'id(heater_allowed) = false;'
+      - script.execute: reset_program
       - if:
           condition:
             lambda: 'return id(steam_mode_active);'
@@ -2083,6 +2084,7 @@ script:
           id(continuous_brew_active) = true;
           id(last_brew_type) = 4;
           id(steam_mode_active) = false;
+          id(reset_program)->execute();
           id(brew_cycle_success) = false;
           id(brew_finish_display_until) = 0;
           id(current_phase) = 9;
@@ -2134,6 +2136,13 @@ script:
           text: "Steam"
       - script.execute: start_steam_timer
 
+  # Program back to the default Program (the select's initial_option), so a left-over Steam
+  # selection never shows ready for a coffee (#23). Runs when Steam Mode ends, at Standby and
+  # when Continuous Brew leaves Steam Mode.
+  - id: reset_program
+    then:
+      - lambda: 'id(program_select).make_call().set_option("${program_straight}").perform();'
+
   - id: exit_steam_mode
     mode: restart
     then:
@@ -2143,9 +2152,7 @@ script:
           then:
             - lambda: |-
                 id(steam_mode_active) = false;
-                // Back to the boot Program, so a left-over Steam selection never shows ready
-                // for a coffee (#23).
-                id(program_select).make_call().set_option("${program_straight}").perform();
+                id(reset_program)->execute();
                 const uint32_t now = millis();
                 id(current_phase) = 0;
                 id(phase_start_ms) = now;
