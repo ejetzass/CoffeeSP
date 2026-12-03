@@ -61,7 +61,7 @@ The heater is off on purpose, but the controller, display and network stay on. T
 _Avoid_: off, power off, sleep
 
 **Operation State**:
-The short, fixed word that says what the whole machine is doing, made for other systems to read. Its words are Home Connect's operation-state words, such as ready, run, finished or error.
+The short, fixed word that says what the whole machine is doing, made for other systems to read. Its words are Home Connect's operation-state words, such as ready, run, finished or error. Its "ready" means the selected Program can start now: for a Brew mode the boiler is Ready, for Steam the heater only needs to be on.
 _Avoid_: status, status text, mode
 
 **Status Code**:

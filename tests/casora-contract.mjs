@@ -171,6 +171,20 @@ await K.start(hass, c, 'Straight', { wait: 0 });
 check('start calls select-option, then press on Start Pause',
   JSON.stringify(calls), JSON.stringify([['select', 'select_option', PROGRAM, 'Straight'], ['button', 'press', START, undefined]]));
 
+// Casora waits for ready before it presses Start (#23): with heating it does not press. The firmware
+// therefore shows ready with Steam selected, and then Casora presses Start Pause at once.
+calls.length = 0;
+states[STATUS].state = 'heating';
+states[PROGRAM].state = 'Straight';
+check('with heating a start waits and does not press Start Pause',
+  JSON.stringify([await K.start(hass, c, 'Straight', { wait: 0 }), calls]), JSON.stringify(['on', []]));
+calls.length = 0;
+states[STATUS].state = 'ready';
+states[PROGRAM].state = 'Steam';
+await K.start(hass, c, 'Steam', { wait: 0 });
+check('with ready and Program Steam a start presses Start Pause at once',
+  JSON.stringify(calls), JSON.stringify([['button', 'press', START, undefined]]));
+
 // Program Progress and Coffee Counter (#20).
 const PROGRESS = entityId('sensor', 'Program Progress');
 const COUNTER = entityId('sensor', 'Coffee Counter');

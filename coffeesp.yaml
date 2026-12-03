@@ -805,6 +805,8 @@ select:
           if (running != nullptr && x != running) {
             id(program_select).make_call().set_option(running).perform();
           }
+      # The Operation State depends on the selected Program (#23): show it at once.
+      - script.execute: publish_operation_state
     web_server:
       sorting_group_id: group_brew
 
@@ -1592,6 +1594,8 @@ script:
   # The one mapping table from Status Code to (Operation State, Program Phase), in
   # Home Connect's words. A row marked STATE or PHASE gives the value for a
   # Ready boiler; when the boiler is not Ready, the state is "heating" or the phase "heatingup".
+  # "ready" means the selected Program can start now: Steam heats to its own target, so with
+  # Steam selected a STATE row stays "ready" outside the brew band (#23; Casora waits for ready).
   # Runs on every status and once a second, because Ready changes without a new code.
   - id: publish_operation_state
     mode: single
@@ -1620,6 +1624,7 @@ script:
           const float target = id(steam_mode_active) ? id(steam_set_temp)->state : id(brew_set_temp)->state;
           const bool ready = id(brew_boiler_temp).has_state() && !isnan(id(brew_boiler_temp).state) &&
                              fabsf(id(brew_boiler_temp).state - target) <= ${ready_band};
+          const bool steam_selected = std::string(id(program_select).current_option()) == "${program_steam}";
           const char *state = "error";
           const char *phase = "";
           bool known = false;
@@ -1628,7 +1633,7 @@ script:
             known = true;
             state = row.state;
             phase = row.phase;
-            if (!ready && row.ready_changes == STATE) state = "heating";
+            if (!ready && !steam_selected && row.ready_changes == STATE) state = "heating";
             if (!ready && row.ready_changes == PHASE) phase = "heatingup";
             break;
           }
@@ -2138,6 +2143,9 @@ script:
           then:
             - lambda: |-
                 id(steam_mode_active) = false;
+                // Back to the boot Program, so a left-over Steam selection never shows ready
+                // for a coffee (#23).
+                id(program_select).make_call().set_option("${program_straight}").perform();
                 const uint32_t now = millis();
                 id(current_phase) = 0;
                 id(phase_start_ms) = now;
