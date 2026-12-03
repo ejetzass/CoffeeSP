@@ -35,6 +35,8 @@ substitutions:
   program_straight: "Straight"
   program_purge: "Purge"
   program_steam: "Steam"
+  # The Program at boot, and the one Program reset falls back to before any Brew mode is chosen.
+  program_default: "${program_soft}"
 
 esphome:
   name: ${device_name}
@@ -166,6 +168,12 @@ external_components:
   - source: github://xs5871/esphome-tsic@9a2db98472c175ae021d118c26b140b44e277b2d
 
 globals:
+  # The last Brew mode chosen in the Program select; reset_program goes back to it (#23).
+  # Not kept through a reboot: a boot starts at the default Program.
+  - id: last_brew_program
+    type: std::string
+    restore_value: no
+    initial_value: '"${program_default}"'
   # Status text shown before a refused start; restored after the result display time.
   - id: refused_prev_text
     type: std::string
@@ -789,7 +797,7 @@ select:
       - "${program_straight}"
       - "${program_purge}"
       - "${program_steam}"
-    initial_option: "${program_straight}"
+    initial_option: "${program_default}"
     # While a Program runs, the select shows that Program: a change from outside is undone.
     on_value:
       - lambda: |-
@@ -804,6 +812,9 @@ select:
           }
           if (running != nullptr && x != running) {
             id(program_select).make_call().set_option(running).perform();
+          }
+          if (x == "${program_soft}" || x == "${program_pressurized}" || x == "${program_straight}") {
+            id(last_brew_program) = x;
           }
       # The Operation State depends on the selected Program (#23): show it at once.
       - script.execute: publish_operation_state
@@ -2136,12 +2147,12 @@ script:
           text: "Steam"
       - script.execute: start_steam_timer
 
-  # Program back to the default Program (the select's initial_option), so a left-over Steam
-  # selection never shows ready for a coffee (#23). Runs when Steam Mode ends, at Standby and
-  # when Continuous Brew leaves Steam Mode.
+  # Program back to the last Brew mode chosen, so a left-over Steam selection never shows
+  # ready for a coffee (#23). Runs when Steam Mode ends, at Standby and when Continuous Brew
+  # leaves Steam Mode.
   - id: reset_program
     then:
-      - lambda: 'id(program_select).make_call().set_option("${program_straight}").perform();'
+      - lambda: 'id(program_select).make_call().set_option(id(last_brew_program)).perform();'
 
   - id: exit_steam_mode
     mode: restart
